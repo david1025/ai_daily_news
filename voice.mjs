@@ -1,4 +1,4 @@
-import {qwenSpeech,QWEN_VOICE,qwenToken} from './qwen-tts.mjs';
+import {qwenSpeech,QWEN_VOICE,validateQwenToken} from './qwen-tts.mjs';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {mkdtemp,writeFile,rm,mkdir} from 'node:fs/promises';
@@ -43,17 +43,18 @@ export async function buildVoice(project,{synthesize,signal,onProgress=()=>{}}){
   return {project:result,wav:wavFromPcm(Buffer.concat(buffers)),duration:total};
 }
 export async function synthesizeProject(project,{folder,provider='macos',voice,token,allowNetwork=false,signal,onProgress}){
-  if(!['macos','edge','qwen'].includes(provider))throw Error('未知语音服务');
+  if(!['macos','edge','qwen','qwen-pay'].includes(provider))throw Error('未知语音服务');
   if(provider==='macos'&&process.platform!=='darwin')throw Error('macOS say 仅支持 macOS；其他系统可配置 Edge TTS');
   if(provider!=='macos'&&!allowNetwork)throw Error('在线 TTS 会发送口播文本，请明确授权');
-  if(provider==='qwen'&&!qwenToken(token))throw Error('请在工作台输入千问 API Key，或设置 QWEN_TTS_API_KEY');
-  voice=voice||(provider==='qwen'?QWEN_VOICE:provider==='edge'?'zh-CN-YunxiNeural':'Tingting');
+  const isQwen=provider==='qwen'||provider==='qwen-pay',mode=provider==='qwen-pay'?'pay':'plan';
+  if(isQwen)token=validateQwenToken(token,mode);
+  voice=voice||(isQwen?QWEN_VOICE:provider==='edge'?'zh-CN-YunxiNeural':'Tingting');
   if(!/^[\p{L}\p{N} _.-]{1,80}$/u.test(voice)||voice.startsWith('-'))throw Error('无效音色名称');
   const temp=await mkdtemp(join(tmpdir(),'0xai-tts-'));let count=0;
   const synthesize=async(text,{signal})=>{
-    const file=join(temp,'part-'+(++count)+(provider==='qwen'?'.wav':provider==='edge'?'.mp3':'.aiff'));
+    const file=join(temp,'part-'+(++count)+(isQwen?'.wav':provider==='edge'?'.mp3':'.aiff'));
     const options={signal,timeout:120000,maxBuffer:4*1024*1024,windowsHide:true};
-    if(provider==='qwen')await writeFile(file,await qwenSpeech(text,{token,voice,signal}));
+    if(isQwen)await writeFile(file,await qwenSpeech(text,{token,mode,voice,signal}));
     else if(provider==='edge')await exec(process.env.EDGE_TTS_PATH||'edge-tts',['--voice',voice,'--text',text,'--write-media',file],options);
     else await exec('/usr/bin/say',['-v',voice,'-o',file,'--',text],options);
     const {stdout}=await exec(process.env.FFMPEG_PATH||'ffmpeg',['-v','error','-i',file,'-map','0:a:0','-ac','1','-ar',String(RATE),'-f','s16le','pipe:1'],{...options,encoding:'buffer',maxBuffer:16*1024*1024});

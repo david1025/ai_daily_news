@@ -67,8 +67,9 @@ export function createStudio({root=join(homedir(),'.0xai-daily-news','projects')
       const state=await read(key);if(!state||body.revision!==state.revision)throw Error('先保存或刷新项目');
       normalizeProject(state.project,{publish:true});
       if(!['voice','render','full'].includes(body.kind))throw Error('未知任务');
-      if(body.kind!=='render'&&!['macos','edge','qwen'].includes(body.provider))throw Error('请选择语音服务');
+      if(body.kind!=='render'&&!['macos','edge','qwen','qwen-pay'].includes(body.provider))throw Error('请选择语音服务');
       if(body.kind!=='render'&&body.provider!=='macos'&&body.allowNetwork!==true)throw Error('请明确授权在线语音服务');
+      if(body.kind!=='render'&&['qwen','qwen-pay'].includes(body.provider)){const {validateQwenToken}=await import('./qwen-tts.mjs');validateQwenToken(body.token,body.provider==='qwen-pay'?'pay':'plan');}
       if(body.kind==='render'&&!state.voice&&body.silent!==true)throw Error('未生成口播，请先生成或明确选择静音');
       if([...jobs.values()].some(j=>j.status==='running'))throw Error('已有任务运行，请稍后');
       const job={id:randomUUID(),status:'running',phase:'prepare',completed:0,total:1,controller:new AbortController()};
@@ -82,7 +83,7 @@ export function createStudio({root=join(homedir(),'.0xai-daily-news','projects')
           if(body.kind!=='render'){
             job.phase='voice';job.completed=0;job.total=state.project.news.length;
             const synth=voice??(await import('./voice.mjs')).synthesizeProject;
-            const result=await synth(state.project,{folder:dir,provider:body.provider,voice:body.voice,token:body.provider==='qwen'?body.token:undefined,allowNetwork:body.allowNetwork===true,signal:job.controller.signal,onProgress:p=>{job.completed=p.completed;job.total=p.total;}});
+            const result=await synth(state.project,{folder:dir,provider:body.provider,voice:body.voice,token:['qwen','qwen-pay'].includes(body.provider)?body.token:undefined,allowNetwork:body.allowNetwork===true,signal:job.controller.signal,onProgress:p=>{job.completed=p.completed;job.total=p.total;}});
             next={...state,revision:state.revision+1,project:normalizeProject(result.project),voice:job.id,video:null,updated:new Date().toISOString()};
             if(job.controller.signal.aborted)throw Error('任务已取消');
             await atomic(statePath(key),next);voiceSaved=true;
@@ -116,7 +117,16 @@ export function createStudio({root=join(homedir(),'.0xai-daily-news','projects')
     try{
       if(request.method!=='POST'||!request.headers.get('content-type')?.startsWith('application/json'))return json({error:'仅支持JSON POST'},405);
       const raw=await request.text();if(raw.length>100*1024*1024)throw Error('请求超过100MB');
-      const b=JSON.parse(raw);if(b.action==='installBrowser'){const {installBrowser}=await import('./browser.mjs');return json(await installBrowser());}if(b.action==='environment'){const {checkEnvironment}=await import('./environment.mjs');return json(await checkEnvironment());}const key=b.key;folder(key);
+      const b=JSON.parse(raw);
+      if(b.action==='qwenPreview'){
+        if(b.allowNetwork!==true||!['qwen','qwen-pay'].includes(b.provider))throw Error('请明确同意所选千问模式的在线语音合成');
+        const {qwenSpeech,QWEN_VOICE}=await import('./qwen-tts.mjs');
+        const voice=typeof b.voice==='string'&&b.voice.trim()?b.voice.trim():QWEN_VOICE;
+        if(!/^[\p{L}\p{N} _.-]{1,80}$/u.test(voice)||voice.startsWith('-'))throw Error('无效音色');
+        const bytes=await qwenSpeech('大家好，这里是零叉 AI，每日人工智能新闻。',{token:b.token,mode:b.provider==='qwen-pay'?'pay':'plan',voice,signal:request.signal});
+        return new Response(bytes,{headers:{'content-type':'audio/wav','cache-control':'no-store'}});
+      }
+      if(b.action==='installBrowser'){const {installBrowser}=await import('./browser.mjs');return json(await installBrowser());}if(b.action==='environment'){const {checkEnvironment}=await import('./environment.mjs');return json(await checkEnvironment());}const key=b.key;folder(key);
       if(b.action==='read')return json({state:safeState(await read(key)),job:publicJob(jobs.get(key))});
       if(b.action==='save')return json({state:safeState(await save(key,b.project,{expected:b.revision}))});
       if(b.action==='start')return json({job:await start(key,b)});

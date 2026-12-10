@@ -53,7 +53,7 @@ export function apply(ctx,config={}){
     if(args.studioKey)await studio.saveAgent(args.studioKey,p);
     return {studioFilled:Boolean(args.studioKey),project:relative(cwd,json),links:[link(cwd,html),link(cwd,json)],instructions:'在正文直接提供工作台及 JSON 链接，提醒用户审核。导出 MP4 使用 ai_daily_news_render。'};
   });
-  register('ai_daily_news_voice','为已审核项目自动合成口播、测量音频并调整每条新闻时长，生成精准到每个朗读分段的字幕时间轴、音频和可播放HTML。macos 使用本机 say（默认）；edge 需要安装 edge-tts 且用户明确同意在线发送口播文本。qwen 使用千问 Token Plan，读取 Host 环境变量 QWEN_TTS_API_KEY，须用户授权。可指定音色。',{type:'object',properties:{projectPath:str,provider:{type:'string',enum:['macos','edge','qwen']},voice:str,allowNetwork:{type:'boolean',description:'仅用户明确同意使用在线TTS时设置true'}},required:['projectPath','provider'],additionalProperties:false},async(args,context)=>{
+  register('ai_daily_news_voice','为已审核项目自动合成口播、测量音频并调整每条新闻时长，生成精准到每个朗读分段的字幕时间轴、音频和可播放HTML。macos 使用本机 say（默认）；edge 需要安装 edge-tts 且用户明确同意在线发送口播文本。qwen 使用千问 Token Plan，读取 Host 环境变量 QWEN_TTS_API_KEY；qwen-pay 使用按量接口，读取 QWEN_PAY_API_KEY，只有用户明确选择并同意可能收费时才可调用，不自动切换。可指定音色。',{type:'object',properties:{projectPath:str,provider:{type:'string',enum:['macos','edge','qwen','qwen-pay']},voice:str,allowNetwork:{type:'boolean',description:'仅用户明确同意使用在线TTS时设置true'}},required:['projectPath','provider'],additionalProperties:false},async(args,context)=>{
     const cwd=await realpath(await ctx.workingDirectory.ensure(context.agent,context.signal)),path=await inputFile(cwd,args.projectPath);
     const p=validate(JSON.parse(await readFile(path,'utf8'))),folder=await mkdtemp(join(cwd,'ai-daily-news-voice-'));
     const {synthesizeProject}=await import('./voice.mjs');
