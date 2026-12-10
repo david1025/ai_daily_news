@@ -1,6 +1,7 @@
 import {chromium} from 'playwright';
 import {access} from 'node:fs/promises';
 import {createRequire} from 'node:module';
+import {dirname,join} from 'node:path';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 const require=createRequire(import.meta.url),exec=promisify(execFile);
@@ -15,4 +16,4 @@ export async function launchBrowser(){
   throw Error('缺少可用 Chromium / Chrome。请点击环境设置中的安装 Chromium，或在终端执行 npx playwright@'+playwrightVersion()+' install chromium；也可设置 CHROMIUM_PATH。');
  }
 }
-export async function installBrowser(){const cli=require.resolve('playwright/cli');await exec(process.execPath,[cli,'install','chromium'],{timeout:600000,maxBuffer:4*1024*1024,windowsHide:true});return {ok:true,version:playwrightVersion()};}
+export async function installBrowser(){const cli=join(dirname(require.resolve('playwright/package.json')),'cli.js');await exec(process.execPath,[cli,'install','chromium'],{timeout:600000,maxBuffer:4*1024*1024,windowsHide:true});return {ok:true,version:playwrightVersion()};}
