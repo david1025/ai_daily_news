@@ -43,3 +43,5 @@ node render.mjs project.json daily-news.mp4 narration.wav
 - 千问 Token Plan 原生 TTS：qwen-audio-3.0-tts-plus，默认 longanhuan_v3.6。工作台的 Key 仅存在当前页面内存及当前请求，不保存项目或传给 Agent；也可由 Host 环境变量 QWEN_TTS_API_KEY 提供。明确同意后才调用，按平台额度计费。当前仍按朗读分段测时，不宣称逐字对齐。
 - 视频素材 MP4/WebM，每项最多30MB，最多4项；支持入点/出点，默认静音，片段结束保持最后一帧。Agent 通过本地 assets.path 提交有权使用的素材；离线导出先转 VP8 WebM，再逐帧定位视频。浏览器预览依赖宿主解码器，原生 MP4 导出有转码路径。
 - Chromium 优先使用匹配的 Playwright 浏览器，回退已安装的 Chrome/Edge；环境设置可安装当前插件匹配版本。完整有声任务预检浏览器后再生成口播。旧项目可继续读取。实际千问 API、DSH 运行效果待真机验收。
+
+完整有声任务在生成口播前检查 FFmpeg 编码器和浏览器；语音生成成功后先保存口播，视频渲染失败或取消时仍可直接重试已配音导出，避免重复消耗 TTS 额度。

@@ -75,15 +75,17 @@ export function createStudio({root=join(homedir(),'.0xai-daily-news','projects')
       jobs.set(key,job);
       void (async()=>{
         const dir=join(folder(key),job.id);
-        let next=state;
+        let next=state,voiceSaved=false;
         try{
           await mkdir(dir,{recursive:true,mode:0o700});
-          if(body.kind==='full'&&!render){const {launchBrowser}=await import('./browser.mjs');const browser=await launchBrowser();await browser.close();}
+          if(body.kind==='full'&&!render){const {launchBrowser}=await import('./browser.mjs');const {checkEncoder}=await import('./environment.mjs');await checkEncoder();const browser=await launchBrowser();await browser.close();}
           if(body.kind!=='render'){
             job.phase='voice';job.completed=0;job.total=state.project.news.length;
             const synth=voice??(await import('./voice.mjs')).synthesizeProject;
             const result=await synth(state.project,{folder:dir,provider:body.provider,voice:body.voice,token:body.provider==='qwen'?body.token:undefined,allowNetwork:body.allowNetwork===true,signal:job.controller.signal,onProgress:p=>{job.completed=p.completed;job.total=p.total;}});
             next={...state,revision:state.revision+1,project:normalizeProject(result.project),voice:job.id,video:null,updated:new Date().toISOString()};
+            if(job.controller.signal.aborted)throw Error('任务已取消');
+            await atomic(statePath(key),next);voiceSaved=true;
           }
           if(job.controller.signal.aborted)throw Error('任务已取消');
           if(body.kind!=='voice'){
@@ -94,7 +96,7 @@ export function createStudio({root=join(homedir(),'.0xai-daily-news','projects')
           }
           if(job.controller.signal.aborted)throw Error('任务已取消');
           await atomic(statePath(key),next);job.status='succeeded';job.phase='done';job.completed=job.total;
-        }catch(e){job.status=job.controller.signal.aborted?'cancelled':'failed';job.error=String(e?.message||e).slice(0,2000);await rm(dir,{recursive:true,force:true}).catch(()=>{});}
+        }catch(e){job.status=job.controller.signal.aborted?'cancelled':'failed';job.error=String(e?.message||e).slice(0,1800)+(voiceSaved?'；口播已保存，可使用「导出已配音 MP4」重试。':'');if(!voiceSaved)await rm(dir,{recursive:true,force:true}).catch(()=>{});else for(const name of ['daily-news.mp4','daily-news.srt','cover-landscape.png','cover-portrait.png'])await rm(join(dir,name),{force:true}).catch(()=>{});}
       })();
       return publicJob(job);
     }finally{locks.delete(key);}

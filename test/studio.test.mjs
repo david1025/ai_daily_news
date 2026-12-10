@@ -30,3 +30,15 @@ test('project capability, revision conflict, voice/render lifecycle',async()=>{
     assert.equal(updated.state.hasAudio,false);assert.equal(updated.state.hasVideo,false);
   }finally{studio.close();await rm(root,{recursive:true,force:true});}
 });
+
+test('full job preserves generated voice when MP4 render fails',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'studio-voice-retain-'));
+  const studio=createStudio({root,voice:async(p,{folder})=>{await writeFile(join(folder,'narration.wav'),'voice');return {project:p};},render:async()=>{throw Error('test render failed');}});
+  const key='c'.repeat(64),p={date:'2026-12-10',news:[{headline:'测试',source:'来源',url:'https://example.com',duration:8,narration:'测试。'}]};
+  const req=(action,body={})=>studio.handle(new Request('http://localhost/api/ai-daily-news.studio',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action,key,...body})}));
+  try{
+    await studio.saveAgent(key,p);assert.equal((await req('start',{revision:1,kind:'full',provider:'macos'})).status,200);
+    let s;for(let i=0;i<100;i++){s=await (await req('read')).json();if(s.job.status!=='running')break;await new Promise(r=>setTimeout(r,10));}
+    assert.equal(s.job.status,'failed');assert.equal(s.state.revision,2);assert.equal(s.state.hasAudio,true);assert.equal(s.state.hasVideo,false);assert.equal(await (await req('download',{name:'narration.wav'})).text(),'voice');
+  }finally{studio.close();await rm(root,{recursive:true,force:true});}
+});
