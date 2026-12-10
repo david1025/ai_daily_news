@@ -6,7 +6,8 @@ import {join} from 'node:path';
 import {createStudio} from '../studio.mjs';
 test('project capability, revision conflict, voice/render lifecycle',async()=>{
   const root=await mkdtemp(join(tmpdir(),'studio-'));
-  const studio=createStudio({root,voice:async(p,{folder,onProgress})=>{await writeFile(join(folder,'narration.wav'),'voice');onProgress({completed:1,total:1});return {project:p};},render:async({output,onProgress})=>{await writeFile(output,'video');await writeFile(output.replace('.mp4','.srt'),'caption');onProgress({frame:60,frames:60});}});
+  let lastAudio;
+  const studio=createStudio({root,voice:async(p,{folder,onProgress})=>{await writeFile(join(folder,'narration.wav'),'voice');onProgress({completed:1,total:1});return {project:p};},render:async({output,onProgress,audio})=>{lastAudio=audio;await writeFile(output,'video');await writeFile(output.replace('.mp4','.srt'),'caption');onProgress({frame:60,frames:60});}});
   const key='a'.repeat(64),other='b'.repeat(64);
   const p={date:'2026-12-10',news:[{headline:'测试',source:'来源',url:'https://example.com',duration:8,narration:'测试。'}]};
   const req=(action,body={})=>studio.handle(new Request('http://localhost/api/ai-daily-news.studio',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action,key,...body})}));
@@ -20,6 +21,10 @@ test('project capability, revision conflict, voice/render lifecycle',async()=>{
     let s;for(let i=0;i<100;i++){s=await read();if(s.job.status!=='running')break;await new Promise(r=>setTimeout(r,10));}
     assert.equal(s.job.status,'succeeded');assert.equal(s.state.revision,2);assert.ok(s.state.hasAudio&&s.state.hasVideo);
     assert.equal(await (await req('download',{name:'daily-news.mp4'})).text(),'video');
+    assert.ok(lastAudio?.endsWith('narration.wav'));
+    assert.equal((await req('start',{revision:2,kind:'render',silent:true})).status,200);
+    for(let i=0;i<100;i++){s=await read();if(s.job.status!=='running')break;await new Promise(r=>setTimeout(r,10));}
+    assert.equal(s.job.status,'succeeded');assert.equal(lastAudio,undefined);
     assert.equal((await req('download',{name:'../../secret'})).status,400);
     const updated=await (await req('save',{revision:2,project:{...s.state.project,subtitle:'修改'}})).json();
     assert.equal(updated.state.hasAudio,false);assert.equal(updated.state.hasVideo,false);

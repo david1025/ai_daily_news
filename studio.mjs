@@ -73,7 +73,7 @@ export function createStudio({root=join(homedir(),'.0xai-daily-news','projects')
           if(body.kind!=='voice'){
             job.phase='render';job.completed=0;job.total=1;
             const run=render??(await import('./render.mjs')).renderVideo;
-            await run({project:next.project,output:join(dir,'daily-news.mp4'),audio:next.voice?join(folder(key),next.voice,'narration.wav'):undefined,signal:job.controller.signal,onProgress:p=>{job.completed=p.frame;job.total=p.frames;}});
+            await run({project:next.project,output:join(dir,'daily-news.mp4'),audio:next.voice&&body.silent!==true?join(folder(key),next.voice,'narration.wav'):undefined,signal:job.controller.signal,onProgress:p=>{job.completed=p.frame;job.total=p.frames;}});
             next={...next,video:job.id,updated:new Date().toISOString()};
           }
           if(job.controller.signal.aborted)throw Error('任务已取消');
