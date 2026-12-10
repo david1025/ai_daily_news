@@ -13,15 +13,29 @@ function validate(p){
 function safeJson(value){return JSON.stringify(value).replace(/</g,'\\u003c').replace(/\u2028/g,'\\u2028').replace(/\u2029/g,'\\u2029');}
 function link(cwd,path){return '['+path.split(sep).at(-1)+']('+relative(cwd,path).split(sep).map(encodeURIComponent).join('/')+')';}
 async function inputFile(cwd,path){const actual=await realpath(resolve(cwd,path)),rel=relative(cwd,actual);if(rel==='..'||rel.startsWith('..'+sep)||isAbsolute(rel)||!(await lstat(actual)).isFile())throw Error('文件必须位于当前工作区');return actual;}
+async function writeWorkbench(folder,p,audio){
+  const source=await readFile(new URL('./index.html',import.meta.url),'utf8');
+  const html=join(folder,'index.html');
+  const audioScript=audio?'.then(()=>window.newsStudio.attachAudio('+safeJson('data:audio/wav;base64,'+(await readFile(audio)).toString('base64'))+'))':'';
+  await writeFile(html,source.replace('</body>','<script>window.newsStudio.load('+safeJson(p)+')'+audioScript+'.catch(e=>document.getElementById("status").textContent=e.message);</script></body>'),'utf8');
+  return html;
+}
 export function apply(ctx){
   function register(name,description,parameters,execute){ctx.tools.register({name,description,parameters,output:{schema:{type:'object',additionalProperties:true},render:(_args,value)=>[{type:'text',text:JSON.stringify(value)}]},execute});}
   register('ai_daily_news_create','先使用当前 Agent 的联网搜索工具收集指定日期 AI 新闻，逐条核对原始来源与发布时间，去重，区分事实、传闻与观点。生成中文标题、摘要、影响、口播稿（每秒约3–4个汉字安排时长）。调用本工具创建自动填充的 HTML 新闻工作台和项目 JSON。无联网工具时告知用户，不编造新闻。',{type:'object',properties:{project},required:['project'],additionalProperties:false},async(args,context)=>{
     const cwd=await realpath(await ctx.workingDirectory.ensure(context.agent,context.signal));
     const p=validate(args.project),folder=await mkdtemp(join(cwd,'ai-daily-news-')),json=join(folder,'project.json'),html=join(folder,'index.html');
-    const source=await readFile(new URL('./index.html',import.meta.url),'utf8');
     await writeFile(json,JSON.stringify(p,null,2),'utf8');
-    await writeFile(html,source.replace('</body>','<script>window.newsStudio.load('+safeJson(p)+').catch(e=>document.getElementById("status").textContent=e.message);</script></body>'),'utf8');
+    await writeWorkbench(folder,p);
     return {project:relative(cwd,json),links:[link(cwd,html),link(cwd,json)],instructions:'在正文直接提供工作台及 JSON 链接，提醒用户审核。导出 MP4 使用 ai_daily_news_render。'};
+  });
+  register('ai_daily_news_voice','为已审核项目自动合成口播、测量音频并调整每条新闻时长，生成精准到每个朗读分段的字幕时间轴、音频和可播放HTML。macos 使用本机 say（默认）；edge 需要安装 edge-tts 且用户明确同意在线发送口播文本。可指定音色。',{type:'object',properties:{projectPath:str,provider:{type:'string',enum:['macos','edge']},voice:str,allowNetwork:{type:'boolean',description:'仅用户明确同意使用在线TTS时设置true'}},required:['projectPath','provider'],additionalProperties:false},async(args,context)=>{
+    const cwd=await realpath(await ctx.workingDirectory.ensure(context.agent,context.signal)),path=await inputFile(cwd,args.projectPath);
+    const p=validate(JSON.parse(await readFile(path,'utf8'))),folder=await mkdtemp(join(cwd,'ai-daily-news-voice-'));
+    const {synthesizeProject}=await import('./voice.mjs');
+    const result=await synthesizeProject(p,{folder,provider:args.provider,voice:args.voice,allowNetwork:args.allowNetwork===true,signal:context.signal});
+    const html=await writeWorkbench(folder,result.project,result.audio);
+    return {project:relative(cwd,result.json),audio:relative(cwd,result.audio),duration:result.duration,provider:result.provider,voice:result.voice,links:[link(cwd,html),link(cwd,result.json),link(cwd,result.audio)],instructions:'提供带口播预览的HTML。后续使用返回的project和audio调用 ai_daily_news_render，不要使用旧项目时间轴。'};
   });
   register('ai_daily_news_render','将已审核的项目逐帧渲染为 1080P 60fps H.264 MP4，返回视频与 SRT。需要本地 Chromium 和 FFmpeg。可选已经对齐节目时间轴的工作区音频文件；未提供则静音。',{type:'object',properties:{projectPath:str,audioPath:str},required:['projectPath'],additionalProperties:false},async(args,context)=>{
     const cwd=await realpath(await ctx.workingDirectory.ensure(context.agent,context.signal)),path=await inputFile(cwd,args.projectPath);

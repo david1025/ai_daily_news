@@ -20,3 +20,11 @@ node render.mjs project.json daily-news.mp4 narration.wav
 
 ## 口播与字幕
 大模型负责事实核对、摘要与口播文本；TTS/人工录音负责声音。每条 news.narration 是口播稿，news.duration 是场景时长。未提供 news.cues 时字幕按字符比例估算时间；可导入相对该条新闻起点的 cues（start/end 秒、text 最多24字，非重叠），由真实 TTS 时间戳或音频对齐工具生成。片头片尾各3.5秒。音频需要包含片头/片尾与场景间的对应静音；FFmpeg 只负责封装，不自动对齐或合成语音。编辑稿件或时长会清除旧 cues。自动 TTS 和 DSH 原生侧栏尚未接入。
+
+## 0.2.0 自动口播和原生侧栏
+- macOS 本地 TTS 默认使用 Tingting（先用 `say -v '?'` 检查可用音色）；无需在线服务。
+- 在线 Edge TTS 可通过 `pipx install edge-tts` 安装（或设置 EDGE_TTS_PATH），须明确同意向该在线服务发送口播文本。未验证服务可用性，不能保证免费或长期稳定。
+- Agent 调用 ai_daily_news_voice，提供审核后的 projectPath 和 provider，生成 narration.wav、调整过时长的 project.json 及嵌入音频的预览 HTML。字幕按各个语音分段真实采样时长生成，非逐字强制对齐。
+- 调用 ai_daily_news_render 并传入上述返回的新项目和 audio，生成有声 MP4。
+- DSH 新增 AI 每日新闻侧栏。复用完整 HTML 编辑器，支持从聊天生成的项目导入、修改、保存 JSON。当前侧栏是沙箱编辑器，未直接打通聊天 Agent 调度、文件同步或原生 MP4 按钮；导出仍通过聊天工具。沙箱关闭后请使用 JSON 保存编辑结果。
+- HTML 口播预览支持本地 WAV/MP3 载入。编辑项目会解除旧口播绑定，避免预览与导出错配。浏览器 WebM 仍是静音；有声视频使用 MP4 工具。

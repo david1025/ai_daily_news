@@ -1,18 +1,21 @@
 {
   "name": "dsh-ai-daily-news",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "0xAI daily news HTML studio and deterministic MP4 tools for DeepSeek Harness",
   "type": "module",
   "exports": {
     ".": "./plugin.mjs",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./client": "./client.js"
   },
   "files": [
     "plugin.mjs",
     "render.mjs",
     "index.html",
     "cordis.patch.yml",
-    "README.md"
+    "README.md",
+    "voice.mjs",
+    "client.js"
   ],
   "engines": {
     "node": ">=20",
@@ -21,6 +24,13 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
     }
   },
   "scripts": {
