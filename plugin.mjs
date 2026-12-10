@@ -67,6 +67,6 @@ export function apply(ctx,config={}){
     const folder=await mkdtemp(join(cwd,'ai-daily-news-video-')),output=join(folder,'daily-news.mp4');
     const {renderVideo}=await import('./render.mjs');
     const result=await renderVideo({project:p,output,audio,signal:context.signal});
-    return {...result,links:[link(cwd,result.output),link(cwd,result.srt)],instructions:'在正文提供 MP4 和 SRT 链接。未提供音频时说明静音；字幕没有 cues 时是估算时间。'};
+    return {...result,links:[link(cwd,result.output),link(cwd,result.srt),...Object.values(result.covers||{}).map(path=>link(cwd,path))],instructions:'在正文提供 MP4 和 SRT 链接。未提供口播时说明没有口播；若开启背景音乐或音效则仍有音轨；字幕没有 cues 时是估算时间。'};
   });
 }

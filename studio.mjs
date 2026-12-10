@@ -1,3 +1,4 @@
+import {publicationText} from './publish.mjs';
 import {mkdir,readFile,writeFile,rename,stat,rm} from 'node:fs/promises';
 import {createReadStream} from 'node:fs';
 import {Readable} from 'node:stream';
@@ -6,7 +7,7 @@ import {homedir} from 'node:os';
 import {randomUUID} from 'node:crypto';
 
 const keyPattern=/^[a-f0-9]{64}$/;
-const allowed=new Set(['project.json','narration.wav','daily-news.mp4','daily-news.srt']);
+const allowed=new Set(['project.json','narration.wav','daily-news.mp4','daily-news.srt','cover-landscape.png','cover-portrait.png','publish.md']);
 const text=(v,max)=>typeof v==='string'?Array.from(v.trim()).slice(0,max).join(''):'';
 const fields={category:20,headline:64,summary:120,impact:65,source:55,url:1000,narration:600};
 function visualFields(n){
@@ -15,6 +16,11 @@ function visualFields(n){
  const assets=Array.isArray(n.assets)?n.assets.slice(0,4).filter(x=>x&&valid(x.image)).map(x=>({image:x.image,description:clean(x.description,80),source:clean(x.source,500)})):[];
  const q=n.comparison;const rows=Array.isArray(q?.rows)?q.rows.slice(0,4).filter(x=>x&&typeof x.value==='number'&&Number.isFinite(x.value)&&x.value>=0&&x.value<=1e12&&clean(x.label,35)).map(x=>({label:clean(x.label,35),value:x.value})):[];
  return {layout:['auto','feature','gallery','compare','brief'].includes(n.layout)?n.layout:'auto',assets,comparison:rows.length>=2&&clean(q.label,40)&&clean(q.unit,20)?{label:clean(q.label,40),unit:clean(q.unit,20),rows}:null};
+}
+function audioSettings(raw){
+ const q=raw?.sound||{},m=q.music;
+ const music=typeof m==='string'&&m.length<=17000000&&/^data:audio\/(?:mpeg|wav|mp4|aac|ogg|webm|flac);base64,[A-Za-z0-9+/=]+$/.test(m)?m:'';
+ return {effects:q.effects===true,music,volume:typeof q.volume==='number'&&Number.isFinite(q.volume)?Math.max(0,Math.min(.35,q.volume)):.12,musicName:music&&typeof q.musicName==='string'?Array.from(q.musicName).slice(0,100).join(''):''};
 }
 export function normalizeProject(raw,{publish=false}={}){
   if(!raw||!Array.isArray(raw.news)||raw.news.length<1||raw.news.length>20||!/^\d{4}-\d{2}-\d{2}$/.test(raw.date||''))throw Error('需要有效日期与1–20条新闻');
@@ -29,7 +35,7 @@ export function normalizeProject(raw,{publish=false}={}){
     if(publish&&(!a.source||!/^https?:\/\//i.test(a.url)||a.headline==='未填写标题'))throw Error('第'+(i+1)+'条新闻必须填写来源、原文URL和标题');
     return a;
   });
-  return {version:1,brand:text(raw.brand,24)||'0xAI',date:raw.date,format:raw.format==='portrait'?'portrait':'landscape',accent:['brand','mint','blue','amber'].includes(raw.accent)?raw.accent:'brand',subtitle:text(raw.subtitle,50),news};
+  return {version:1,brand:text(raw.brand,24)||'0xAI',date:raw.date,format:raw.format==='portrait'?'portrait':'landscape',accent:['brand','mint','blue','amber'].includes(raw.accent)?raw.accent:'brand',subtitle:text(raw.subtitle,50),sound:audioSettings(raw),news};
 }
 const json=(data,status=200)=>Response.json(data,{status,headers:{'cache-control':'no-store'}});
 async function atomic(path,data){const tmp=path+'.'+randomUUID()+'.tmp';try{await writeFile(tmp,JSON.stringify(data),'utf8');await rename(tmp,path);}finally{await rm(tmp,{force:true});}}
@@ -81,7 +87,7 @@ export function createStudio({root=join(homedir(),'.0xai-daily-news','projects')
           if(body.kind!=='voice'){
             job.phase='render';job.completed=0;job.total=1;
             const run=render??(await import('./render.mjs')).renderVideo;
-            await run({project:next.project,output:join(dir,'daily-news.mp4'),audio:next.voice&&body.silent!==true?join(folder(key),next.voice,'narration.wav'):undefined,signal:job.controller.signal,onProgress:p=>{job.completed=p.frame;job.total=p.frames;}});
+            await run({project:next.project,output:join(dir,'daily-news.mp4'),audio:next.voice&&body.silent!==true?join(folder(key),next.voice,'narration.wav'):undefined,silent:body.silent===true,signal:job.controller.signal,onProgress:p=>{job.completed=p.frame;job.total=p.frames;}});
             next={...next,video:job.id,updated:new Date().toISOString()};
           }
           if(job.controller.signal.aborted)throw Error('任务已取消');
@@ -95,17 +101,18 @@ export function createStudio({root=join(homedir(),'.0xai-daily-news','projects')
     if(!allowed.has(name))throw Error('未知文件类型');
     const state=await read(key);if(!state)throw Error('项目不存在');
     if(name==='project.json')return new Response(JSON.stringify(state.project,null,2),{headers:{'content-type':'application/json','cache-control':'no-store','content-disposition':'attachment; filename="project.json"'}});
+    if(name==='publish.md')return new Response(publicationText(normalizeProject(state.project,{publish:true})),{headers:{'content-type':'text/markdown; charset=utf-8','cache-control':'no-store','content-disposition':'attachment; filename="publish.md"'}});
     const id=name==='narration.wav'?state.voice:state.video;
     if(!id||!/^[a-f0-9-]{36}$/.test(id))throw Error('尚未生成该文件');
     const path=join(folder(key),id,name),info=await stat(path);
-    const type=name.endsWith('.mp4')?'video/mp4':name.endsWith('.wav')?'audio/wav':'application/x-subrip';
+    const type=name.endsWith('.mp4')?'video/mp4':name.endsWith('.wav')?'audio/wav':name.endsWith('.png')?'image/png':'application/x-subrip';
     return new Response(Readable.toWeb(createReadStream(path)),{headers:{'content-type':type,'content-length':String(info.size),'cache-control':'no-store','content-disposition':'attachment; filename="'+name+'"'}});
   }
   async function handle(request){
     try{
       if(request.method!=='POST'||!request.headers.get('content-type')?.startsWith('application/json'))return json({error:'仅支持JSON POST'},405);
       const raw=await request.text();if(raw.length>100*1024*1024)throw Error('请求超过100MB');
-      const b=JSON.parse(raw),key=b.key;folder(key);
+      const b=JSON.parse(raw);if(b.action==='environment'){const {checkEnvironment}=await import('./environment.mjs');return json(await checkEnvironment());}const key=b.key;folder(key);
       if(b.action==='read')return json({state:safeState(await read(key)),job:publicJob(jobs.get(key))});
       if(b.action==='save')return json({state:safeState(await save(key,b.project,{expected:b.revision}))});
       if(b.action==='start')return json({job:await start(key,b)});
