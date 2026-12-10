@@ -1,10 +1,10 @@
 import { readFile, writeFile, mkdtemp, realpath, lstat } from 'node:fs/promises';
 import { join, relative, resolve, isAbsolute, sep } from 'node:path';
-import {createStudio} from './studio.mjs';
+import {createStudio,normalizeProject} from './studio.mjs';
 export const name='ai-daily-news';
 export const inject=['tools','workingDirectory'];
 const str={type:'string'};
-const news={type:'object',required:['category','headline','summary','impact','source','url','duration','narration'],properties:{category:str,headline:str,summary:str,impact:str,source:str,url:str,duration:{type:'integer',minimum:6,maximum:60},narration:str,image:{type:'string'},cues:{type:'array',items:{type:'object',required:['start','end','text'],properties:{start:{type:'number'},end:{type:'number'},text:str},additionalProperties:false}}},additionalProperties:false};
+const news={type:'object',required:['category','headline','summary','impact','source','url','duration','narration'],properties:{category:str,headline:str,summary:str,impact:str,source:str,url:str,duration:{type:'integer',minimum:6,maximum:60},narration:str,image:{type:'string'},layout:{type:'string',enum:['auto','feature','gallery','compare','brief']},assets:{type:'array',maxItems:4,items:{type:'object',properties:{path:str,image:str,description:str,source:str},additionalProperties:false}},comparison:{type:'object',properties:{label:str,unit:str,rows:{type:'array',maxItems:4,items:{type:'object',properties:{label:str,value:{type:'number'}},required:['label','value']}}},required:['label','unit','rows']},cues:{type:'array',items:{type:'object',required:['start','end','text'],properties:{start:{type:'number'},end:{type:'number'},text:str},additionalProperties:false}}},additionalProperties:false};
 const project={type:'object',required:['date','news'],properties:{date:{type:'string',pattern:'^\\d{4}-\\d{2}-\\d{2}$'},format:{type:'string',enum:['landscape','portrait']},subtitle:str,news:{type:'array',minItems:1,maxItems:20,items:news}},additionalProperties:false};
 function validate(p){
   if(!p||!Array.isArray(p.news)||p.news.length<1||p.news.length>20||!/^\d{4}-\d{2}-\d{2}$/.test(p.date))throw Error('无效新闻项目');
@@ -14,6 +14,25 @@ function validate(p){
 function safeJson(value){return JSON.stringify(value).replace(/</g,'\\u003c').replace(/\u2028/g,'\\u2028').replace(/\u2029/g,'\\u2029');}
 function link(cwd,path){return '['+path.split(sep).at(-1)+']('+relative(cwd,path).split(sep).map(encodeURIComponent).join('/')+')';}
 async function inputFile(cwd,path){const actual=await realpath(resolve(cwd,path)),rel=relative(cwd,actual);if(rel==='..'||rel.startsWith('..'+sep)||isAbsolute(rel)||!(await lstat(actual)).isFile())throw Error('文件必须位于当前工作区');return actual;}
+async function materializeAssets(cwd,p){
+ const copy=structuredClone(p);
+ for(const n of copy.news){
+  if(!Array.isArray(n.assets))continue;
+  if(n.assets.length>4)throw Error('每条最多4张图片');
+  for(const a of n.assets){
+   if(!a.path)continue;
+   const path=await inputFile(cwd,a.path),info=await lstat(path);
+   if(info.size>10*1024*1024)throw Error('素材超过10MB');
+   const bytes=await readFile(path);
+   const mime=bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))?'png':bytes[0]===255&&bytes[1]===216?'jpeg':bytes.subarray(0,4).toString()==='RIFF'&&bytes.subarray(8,12).toString()==='WEBP'?'webp':/^GIF8[79]a$/.test(bytes.subarray(0,6).toString())?'gif':null;
+   if(!mime)throw Error('不支持的图片格式');
+   a.image='data:image/'+mime+';base64,'+bytes.toString('base64');delete a.path;
+  }
+ }
+ const out=normalizeProject(copy,{publish:true});
+ if(Buffer.byteLength(JSON.stringify(out))>90*1024*1024)throw Error('项目素材总量超过90MB');
+ return out;
+}
 async function writeWorkbench(folder,p,audio){
   const source=await readFile(new URL('./index.html',import.meta.url),'utf8');
   const html=join(folder,'index.html');
@@ -26,9 +45,9 @@ export function apply(ctx,config={}){
   ctx.inject?.(['connection'],sub=>sub.connection.fetch.register({path:'/api/ai-daily-news.studio',methods:['POST'],requestBody:'buffered',fetch:studio.handle}));
   ctx.effect?.(()=>()=>studio.close(),'ai-daily-news: jobs');
   function register(name,description,parameters,execute){ctx.tools.register({name,description,parameters,output:{schema:{type:'object',additionalProperties:true},render:(_args,value)=>[{type:'text',text:JSON.stringify(value)}]},execute});}
-  register('ai_daily_news_create','先使用当前 Agent 的联网搜索工具收集指定日期 AI 新闻，逐条核对原始来源与发布时间，去重，区分事实、传闻与观点。生成中文标题、摘要、影响、口播稿（每秒约3–4个汉字安排时长）。调用本工具创建自动填充的 HTML 新闻工作台和项目 JSON。无联网工具时告知用户，不编造新闻。如侧栏发起的请求包含 studioKey，原样传入以自动回填本期节目。',{type:'object',properties:{project,studioKey:{type:'string',pattern:'^[a-f0-9]{64}$'}},required:['project'],additionalProperties:false},async(args,context)=>{
+  register('ai_daily_news_create','先使用当前 Agent 的联网搜索工具收集指定日期 AI 新闻，逐条核对原始来源与发布时间，去重，区分事实、传闻与观点。生成中文标题、摘要、影响、口播稿（每秒约3–4个汉字安排时长）。调用本工具创建自动填充的 HTML 新闻工作台和项目 JSON。优先寻找官方发布图、产品截图或Logo，使用宿主已有下载工具将有权使用的图片保存到当前工作区，再通过 assets.path、description、source 提交，每条最多4张。没有图片时留空，不编造素材。真实同指标数据可使用 comparison（label、unit、rows），否则不编造数值。按新闻类型选择 layout。无联网工具时告知用户，不编造新闻。如侧栏发起的请求包含 studioKey，原样传入以自动回填本期节目。',{type:'object',properties:{project,studioKey:{type:'string',pattern:'^[a-f0-9]{64}$'}},required:['project'],additionalProperties:false},async(args,context)=>{
     const cwd=await realpath(await ctx.workingDirectory.ensure(context.agent,context.signal));
-    const p=validate(args.project),folder=await mkdtemp(join(cwd,'ai-daily-news-')),json=join(folder,'project.json'),html=join(folder,'index.html');
+    const p=await materializeAssets(cwd,validate(args.project)),folder=await mkdtemp(join(cwd,'ai-daily-news-')),json=join(folder,'project.json'),html=join(folder,'index.html');
     await writeFile(json,JSON.stringify(p,null,2),'utf8');
     await writeWorkbench(folder,p);
     if(args.studioKey)await studio.saveAgent(args.studioKey,p);

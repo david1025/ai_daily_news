@@ -11,6 +11,7 @@ jobs:
       - run: npm install
       - run: npx playwright install --with-deps chromium
       - run: sudo apt-get install -y ffmpeg fonts-noto-cjk
+      - run: node --check plugin.mjs && node --check studio.mjs && node --check render.mjs && node --check voice.mjs && node --check client.js
       - run: npm test
       - run: npm pack
       - uses: actions/upload-artifact@v4

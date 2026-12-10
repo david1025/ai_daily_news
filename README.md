@@ -31,3 +31,6 @@ node render.mjs project.json daily-news.mp4 narration.wav
 
 ## 0.3.0 侧栏直连
 侧栏「采集当日新闻」启动 DSH 新会话并预填提示词（用户发送后 Agent 才执行）；使用本期随机项目标识让 ai_daily_news_create 自动回填。返回侧栏后轮询更新。每期历史索引保存在客户端 localStorage，服务器项目数据默认保存在 ~/.0xai-daily-news/projects，可通过插件配置 studioRoot 修改。标识是项目访问凭据，不要公开分享或复用；不提供全局项目列表。侧栏可保存、生成口播、一键有声 MP4、取消任务、下载 MP4/SRT/WAV。任务在插件进程执行，离开侧栏不取消；关闭 DSH 或停用插件会中断任务，尚未实现跨进程恢复。编辑后旧音频/视频失效；服务端同一时间只允许一个语音/视频任务。CI 构建 npm tgz 安装包（依赖仍需安装 Chromium、FFmpeg 与 TTS）。当前使用已有 DSH 插件的 connection.fetch 与 uiWorkspace.startSession 接口，需真机验收。
+
+## 0.4.0 新闻场景与素材
+每条新闻支持至多4张图片、素材描述与来源。Agent 可通过宿主下载工具把有权使用的图片保存到工作区后提交 assets.path；插件不自行联网下载。支持自动、重点新闻、图集、数据对比和文字快讯，比较数据必须使用同指标同单位的真实数值。新增插件实际导入、注册、回填和素材读取测试。背景音乐及片头音效尚未接入。

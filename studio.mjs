@@ -9,6 +9,13 @@ const keyPattern=/^[a-f0-9]{64}$/;
 const allowed=new Set(['project.json','narration.wav','daily-news.mp4','daily-news.srt']);
 const text=(v,max)=>typeof v==='string'?Array.from(v.trim()).slice(0,max).join(''):'';
 const fields={category:20,headline:64,summary:120,impact:65,source:55,url:1000,narration:600};
+function visualFields(n){
+ const clean=(v,m)=>typeof v==='string'?Array.from(v.trim()).slice(0,m).join(''):'';
+ const valid=v=>typeof v==='string'&&v.length<=14000000&&/^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(v);
+ const assets=Array.isArray(n.assets)?n.assets.slice(0,4).filter(x=>x&&valid(x.image)).map(x=>({image:x.image,description:clean(x.description,80),source:clean(x.source,500)})):[];
+ const q=n.comparison;const rows=Array.isArray(q?.rows)?q.rows.slice(0,4).filter(x=>x&&typeof x.value==='number'&&Number.isFinite(x.value)&&x.value>=0&&x.value<=1e12&&clean(x.label,35)).map(x=>({label:clean(x.label,35),value:x.value})):[];
+ return {layout:['auto','feature','gallery','compare','brief'].includes(n.layout)?n.layout:'auto',assets,comparison:rows.length>=2&&clean(q.label,40)&&clean(q.unit,20)?{label:clean(q.label,40),unit:clean(q.unit,20),rows}:null};
+}
 export function normalizeProject(raw,{publish=false}={}){
   if(!raw||!Array.isArray(raw.news)||raw.news.length<1||raw.news.length>20||!/^\d{4}-\d{2}-\d{2}$/.test(raw.date||''))throw Error('需要有效日期与1–20条新闻');
   const news=raw.news.map((n,i)=>{
@@ -18,6 +25,7 @@ export function normalizeProject(raw,{publish=false}={}){
     a.duration=Math.max(6,Math.min(60,Math.round(Number(n.duration)||12)));
     a.cues=Array.isArray(n.cues)&&n.cues.length<=100?n.cues.filter(q=>q&&Number.isFinite(q.start)&&Number.isFinite(q.end)&&q.start>=0&&q.end>q.start&&q.end<=a.duration&&typeof q.text==='string'&&Array.from(q.text).length<=24).map(q=>({start:q.start,end:q.end,text:q.text})).sort((a,b)=>a.start-b.start):[];
     a.image=typeof n.image==='string'&&n.image.length<=14000000&&/^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(n.image)?n.image:'';
+    Object.assign(a,visualFields(n));
     if(publish&&(!a.source||!/^https?:\/\//i.test(a.url)||a.headline==='未填写标题'))throw Error('第'+(i+1)+'条新闻必须填写来源、原文URL和标题');
     return a;
   });
