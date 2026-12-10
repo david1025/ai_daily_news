@@ -1,0 +1,110 @@
+import {mkdir,readFile,writeFile,rename,stat,rm} from 'node:fs/promises';
+import {createReadStream} from 'node:fs';
+import {Readable} from 'node:stream';
+import {join} from 'node:path';
+import {homedir} from 'node:os';
+import {randomUUID} from 'node:crypto';
+
+const keyPattern=/^[a-f0-9]{64}$/;
+const allowed=new Set(['project.json','narration.wav','daily-news.mp4','daily-news.srt']);
+const text=(v,max)=>typeof v==='string'?Array.from(v.trim()).slice(0,max).join(''):'';
+const fields={category:20,headline:64,summary:120,impact:65,source:55,url:1000,narration:600};
+export function normalizeProject(raw,{publish=false}={}){
+  if(!raw||!Array.isArray(raw.news)||raw.news.length<1||raw.news.length>20||!/^\d{4}-\d{2}-\d{2}$/.test(raw.date||''))throw Error('需要有效日期与1–20条新闻');
+  const news=raw.news.map((n,i)=>{
+    if(!n||typeof n!=='object')throw Error('无效新闻');
+    const a={};for(const [k,max] of Object.entries(fields))a[k]=text(n[k],max);
+    a.headline=a.headline||'未填写标题';
+    a.duration=Math.max(6,Math.min(60,Math.round(Number(n.duration)||12)));
+    a.cues=Array.isArray(n.cues)&&n.cues.length<=100?n.cues.filter(q=>q&&Number.isFinite(q.start)&&Number.isFinite(q.end)&&q.start>=0&&q.end>q.start&&q.end<=a.duration&&typeof q.text==='string'&&Array.from(q.text).length<=24).map(q=>({start:q.start,end:q.end,text:q.text})).sort((a,b)=>a.start-b.start):[];
+    a.image=typeof n.image==='string'&&n.image.length<=14000000&&/^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(n.image)?n.image:'';
+    if(publish&&(!a.source||!/^https?:\/\//i.test(a.url)||a.headline==='未填写标题'))throw Error('第'+(i+1)+'条新闻必须填写来源、原文URL和标题');
+    return a;
+  });
+  return {version:1,brand:text(raw.brand,24)||'0xAI',date:raw.date,format:raw.format==='portrait'?'portrait':'landscape',accent:['brand','mint','blue','amber'].includes(raw.accent)?raw.accent:'brand',subtitle:text(raw.subtitle,50),news};
+}
+const json=(data,status=200)=>Response.json(data,{status,headers:{'cache-control':'no-store'}});
+async function atomic(path,data){const tmp=path+'.'+randomUUID()+'.tmp';try{await writeFile(tmp,JSON.stringify(data),'utf8');await rename(tmp,path);}finally{await rm(tmp,{force:true});}}
+export function createStudio({root=join(homedir(),'.0xai-daily-news','projects'),voice,render}={}){
+  const jobs=new Map(),locks=new Set();let closing=false;
+  const folder=key=>{if(!keyPattern.test(key||''))throw Error('无效项目标识');return join(root,key);};
+  async function read(key){try{return JSON.parse(await readFile(join(folder(key),'state.json'),'utf8'));}catch(e){if(e.code==='ENOENT')return null;throw e;}}
+  const statePath=key=>join(folder(key),'state.json');
+  async function save(key,raw,{expected,agent=false}={}){
+    const dir=folder(key);if(locks.has(key)||jobs.get(key)?.status==='running')throw Error('该项目正在处理，请稍后');
+    locks.add(key);
+    try{
+      const old=await read(key);
+      if(agent&&old)throw Error('项目已经存在，Agent 不可覆盖');
+      if(!agent&&expected!==(old?.revision??0))throw Error('项目已更新，请先刷新');
+      const project=normalizeProject(raw,{publish:agent});
+      if(old&&JSON.stringify(old.project)===JSON.stringify(project))return old;
+      const state={revision:(old?.revision??0)+1,project,voice:null,video:null,updated:new Date().toISOString()};
+      await mkdir(dir,{recursive:true,mode:0o700});await atomic(statePath(key),state);return state;
+    }finally{locks.delete(key);}
+  }
+  function safeState(state){return state&&{revision:state.revision,project:state.project,hasAudio:!!state.voice,hasVideo:!!state.video,updated:state.updated};}
+  const publicJob=j=>j&&{id:j.id,status:j.status,phase:j.phase,completed:j.completed,total:j.total,error:j.error};
+  async function start(key,body){
+    if(closing||locks.has(key)||[...jobs.values()].some(j=>j.status==='running'))throw Error('已有任务运行，请等待或取消');
+    locks.add(key);
+    try{
+      const state=await read(key);if(!state||body.revision!==state.revision)throw Error('先保存或刷新项目');
+      normalizeProject(state.project,{publish:true});
+      if(!['voice','render','full'].includes(body.kind))throw Error('未知任务');
+      if(body.kind!=='render'&&!['macos','edge'].includes(body.provider))throw Error('请选择语音服务');
+      if(body.kind!=='render'&&body.provider==='edge'&&body.allowNetwork!==true)throw Error('请明确授权在线语音服务');
+      if(body.kind==='render'&&!state.voice&&body.silent!==true)throw Error('未生成口播，请先生成或明确选择静音');
+      if([...jobs.values()].some(j=>j.status==='running'))throw Error('已有任务运行，请稍后');
+      const job={id:randomUUID(),status:'running',phase:'prepare',completed:0,total:1,controller:new AbortController()};
+      jobs.set(key,job);
+      void (async()=>{
+        const dir=join(folder(key),job.id);
+        let next=state;
+        try{
+          await mkdir(dir,{recursive:true,mode:0o700});
+          if(body.kind!=='render'){
+            job.phase='voice';job.completed=0;job.total=state.project.news.length;
+            const synth=voice??(await import('./voice.mjs')).synthesizeProject;
+            const result=await synth(state.project,{folder:dir,provider:body.provider,voice:body.voice,allowNetwork:body.allowNetwork===true,signal:job.controller.signal,onProgress:p=>{job.completed=p.completed;job.total=p.total;}});
+            next={...state,revision:state.revision+1,project:normalizeProject(result.project),voice:job.id,video:null,updated:new Date().toISOString()};
+          }
+          if(job.controller.signal.aborted)throw Error('任务已取消');
+          if(body.kind!=='voice'){
+            job.phase='render';job.completed=0;job.total=1;
+            const run=render??(await import('./render.mjs')).renderVideo;
+            await run({project:next.project,output:join(dir,'daily-news.mp4'),audio:next.voice?join(folder(key),next.voice,'narration.wav'):undefined,signal:job.controller.signal,onProgress:p=>{job.completed=p.frame;job.total=p.frames;}});
+            next={...next,video:job.id,updated:new Date().toISOString()};
+          }
+          if(job.controller.signal.aborted)throw Error('任务已取消');
+          await atomic(statePath(key),next);job.status='succeeded';job.phase='done';job.completed=job.total;
+        }catch(e){job.status=job.controller.signal.aborted?'cancelled':'failed';job.error=String(e?.message||e).slice(0,2000);await rm(dir,{recursive:true,force:true}).catch(()=>{});}
+      })();
+      return publicJob(job);
+    }finally{locks.delete(key);}
+  }
+  async function download(key,name){
+    if(!allowed.has(name))throw Error('未知文件类型');
+    const state=await read(key);if(!state)throw Error('项目不存在');
+    if(name==='project.json')return new Response(JSON.stringify(state.project,null,2),{headers:{'content-type':'application/json','cache-control':'no-store','content-disposition':'attachment; filename="project.json"'}});
+    const id=name==='narration.wav'?state.voice:state.video;
+    if(!id||!/^[a-f0-9-]{36}$/.test(id))throw Error('尚未生成该文件');
+    const path=join(folder(key),id,name),info=await stat(path);
+    const type=name.endsWith('.mp4')?'video/mp4':name.endsWith('.wav')?'audio/wav':'application/x-subrip';
+    return new Response(Readable.toWeb(createReadStream(path)),{headers:{'content-type':type,'content-length':String(info.size),'cache-control':'no-store','content-disposition':'attachment; filename="'+name+'"'}});
+  }
+  async function handle(request){
+    try{
+      if(request.method!=='POST'||!request.headers.get('content-type')?.startsWith('application/json'))return json({error:'仅支持JSON POST'},405);
+      const raw=await request.text();if(raw.length>100*1024*1024)throw Error('请求超过100MB');
+      const b=JSON.parse(raw),key=b.key;folder(key);
+      if(b.action==='read')return json({state:safeState(await read(key)),job:publicJob(jobs.get(key))});
+      if(b.action==='save')return json({state:safeState(await save(key,b.project,{expected:b.revision}))});
+      if(b.action==='start')return json({job:await start(key,b)});
+      if(b.action==='cancel'){const job=jobs.get(key);if(job?.status==='running')job.controller.abort();return json({job:publicJob(job)});}
+      if(b.action==='download')return await download(key,b.name);
+      throw Error('未知操作');
+    }catch(e){return json({error:String(e?.message||e).slice(0,2000)},400);}
+  }
+  return {handle,saveAgent:(key,p)=>save(key,p,{agent:true}),close(){closing=true;for(const j of jobs.values())if(j.status==='running')j.controller.abort();}};
+}

@@ -12,3 +12,9 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: sudo apt-get install -y ffmpeg fonts-noto-cjk
       - run: npm test
+      - run: npm pack
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dsh-ai-daily-news
+          path: '*.tgz'
+          if-no-files-found: error

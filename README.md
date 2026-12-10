@@ -28,3 +28,6 @@ node render.mjs project.json daily-news.mp4 narration.wav
 - 调用 ai_daily_news_render 并传入上述返回的新项目和 audio，生成有声 MP4。
 - DSH 新增 AI 每日新闻侧栏。复用完整 HTML 编辑器，支持从聊天生成的项目导入、修改、保存 JSON。当前侧栏是沙箱编辑器，未直接打通聊天 Agent 调度、文件同步或原生 MP4 按钮；导出仍通过聊天工具。沙箱关闭后请使用 JSON 保存编辑结果。
 - HTML 口播预览支持本地 WAV/MP3 载入。编辑项目会解除旧口播绑定，避免预览与导出错配。浏览器 WebM 仍是静音；有声视频使用 MP4 工具。
+
+## 0.3.0 侧栏直连
+侧栏「采集当日新闻」启动 DSH 新会话并预填提示词（用户发送后 Agent 才执行）；使用本期随机项目标识让 ai_daily_news_create 自动回填。返回侧栏后轮询更新。每期历史索引保存在客户端 localStorage，服务器项目数据默认保存在 ~/.0xai-daily-news/projects，可通过插件配置 studioRoot 修改。标识是项目访问凭据，不要公开分享或复用；不提供全局项目列表。侧栏可保存、生成口播、一键有声 MP4、取消任务、下载 MP4/SRT/WAV。任务在插件进程执行，离开侧栏不取消；关闭 DSH 或停用插件会中断任务，尚未实现跨进程恢复。编辑后旧音频/视频失效；服务端同一时间只允许一个语音/视频任务。CI 构建 npm tgz 安装包（依赖仍需安装 Chromium、FFmpeg 与 TTS）。当前使用已有 DSH 插件的 connection.fetch 与 uiWorkspace.startSession 接口，需真机验收。
