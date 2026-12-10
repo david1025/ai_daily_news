@@ -13,7 +13,8 @@ const fields={category:20,headline:64,summary:120,impact:65,source:55,url:1000,n
 function visualFields(n){
  const clean=(v,m)=>typeof v==='string'?Array.from(v.trim()).slice(0,m).join(''):'';
  const valid=v=>typeof v==='string'&&v.length<=14000000&&/^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(v);
- const assets=Array.isArray(n.assets)?n.assets.slice(0,4).filter(x=>x&&valid(x.image)).map(x=>({image:x.image,description:clean(x.description,80),source:clean(x.source,500)})):[];
+ const video=v=>typeof v==='string'&&v.length<=42000000&&/^data:video\/(?:mp4|webm);base64,[A-Za-z0-9+/=]+$/.test(v);
+ const assets=Array.isArray(n.assets)?n.assets.slice(0,4).filter(x=>x&&(valid(x.image)||video(x.video))).map(x=>({...(video(x.video)?{video:x.video,start:Math.max(0,Math.min(3600,Number(x.start)||0)),end:Number.isFinite(x.end)&&x.end>0?Math.min(3600,x.end):null}:{image:x.image}),description:clean(x.description,80),source:clean(x.source,500)})):[];
  const q=n.comparison;const rows=Array.isArray(q?.rows)?q.rows.slice(0,4).filter(x=>x&&typeof x.value==='number'&&Number.isFinite(x.value)&&x.value>=0&&x.value<=1e12&&clean(x.label,35)).map(x=>({label:clean(x.label,35),value:x.value})):[];
  return {layout:['auto','feature','gallery','compare','brief'].includes(n.layout)?n.layout:'auto',assets,comparison:rows.length>=2&&clean(q.label,40)&&clean(q.unit,20)?{label:clean(q.label,40),unit:clean(q.unit,20),rows}:null};
 }
@@ -66,8 +67,8 @@ export function createStudio({root=join(homedir(),'.0xai-daily-news','projects')
       const state=await read(key);if(!state||body.revision!==state.revision)throw Error('先保存或刷新项目');
       normalizeProject(state.project,{publish:true});
       if(!['voice','render','full'].includes(body.kind))throw Error('未知任务');
-      if(body.kind!=='render'&&!['macos','edge'].includes(body.provider))throw Error('请选择语音服务');
-      if(body.kind!=='render'&&body.provider==='edge'&&body.allowNetwork!==true)throw Error('请明确授权在线语音服务');
+      if(body.kind!=='render'&&!['macos','edge','qwen'].includes(body.provider))throw Error('请选择语音服务');
+      if(body.kind!=='render'&&body.provider!=='macos'&&body.allowNetwork!==true)throw Error('请明确授权在线语音服务');
       if(body.kind==='render'&&!state.voice&&body.silent!==true)throw Error('未生成口播，请先生成或明确选择静音');
       if([...jobs.values()].some(j=>j.status==='running'))throw Error('已有任务运行，请稍后');
       const job={id:randomUUID(),status:'running',phase:'prepare',completed:0,total:1,controller:new AbortController()};
@@ -77,10 +78,11 @@ export function createStudio({root=join(homedir(),'.0xai-daily-news','projects')
         let next=state;
         try{
           await mkdir(dir,{recursive:true,mode:0o700});
+          if(body.kind==='full'&&!render){const {launchBrowser}=await import('./browser.mjs');const browser=await launchBrowser();await browser.close();}
           if(body.kind!=='render'){
             job.phase='voice';job.completed=0;job.total=state.project.news.length;
             const synth=voice??(await import('./voice.mjs')).synthesizeProject;
-            const result=await synth(state.project,{folder:dir,provider:body.provider,voice:body.voice,allowNetwork:body.allowNetwork===true,signal:job.controller.signal,onProgress:p=>{job.completed=p.completed;job.total=p.total;}});
+            const result=await synth(state.project,{folder:dir,provider:body.provider,voice:body.voice,token:body.provider==='qwen'?body.token:undefined,allowNetwork:body.allowNetwork===true,signal:job.controller.signal,onProgress:p=>{job.completed=p.completed;job.total=p.total;}});
             next={...state,revision:state.revision+1,project:normalizeProject(result.project),voice:job.id,video:null,updated:new Date().toISOString()};
           }
           if(job.controller.signal.aborted)throw Error('任务已取消');
@@ -112,7 +114,7 @@ export function createStudio({root=join(homedir(),'.0xai-daily-news','projects')
     try{
       if(request.method!=='POST'||!request.headers.get('content-type')?.startsWith('application/json'))return json({error:'仅支持JSON POST'},405);
       const raw=await request.text();if(raw.length>100*1024*1024)throw Error('请求超过100MB');
-      const b=JSON.parse(raw);if(b.action==='environment'){const {checkEnvironment}=await import('./environment.mjs');return json(await checkEnvironment());}const key=b.key;folder(key);
+      const b=JSON.parse(raw);if(b.action==='installBrowser'){const {installBrowser}=await import('./browser.mjs');return json(await installBrowser());}if(b.action==='environment'){const {checkEnvironment}=await import('./environment.mjs');return json(await checkEnvironment());}const key=b.key;folder(key);
       if(b.action==='read')return json({state:safeState(await read(key)),job:publicJob(jobs.get(key))});
       if(b.action==='save')return json({state:safeState(await save(key,b.project,{expected:b.revision}))});
       if(b.action==='start')return json({job:await start(key,b)});

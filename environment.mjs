@@ -1,3 +1,4 @@
+import {launchBrowser,playwrightVersion} from './browser.mjs';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {access} from 'node:fs/promises';
@@ -8,8 +9,9 @@ export async function checkEnvironment(){
  const checks={
  Node:()=>{if(Number(process.versions.node.split('.')[0])<20)throw Error();return process.versions.node;},
  FFmpeg:async()=>{const {stdout}=await exec(process.env.FFMPEG_PATH||'ffmpeg',['-hide_banner','-encoders'],opts);if(!/\blibx264\b/.test(stdout)||!/\baac\b/.test(stdout))throw Error();return 'H.264 / AAC';},
- Chromium:async()=>{const {chromium}=await import('playwright');await access(process.env.CHROMIUM_PATH||chromium.executablePath());const b=await chromium.launch({headless:true,timeout:10000,...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{})});try{return b.version();}finally{await b.close();}},
+ Chromium:async()=>{const b=await launchBrowser();try{return b.version()+' (Playwright '+playwrightVersion()+')';}finally{await b.close();}},
  'macOS TTS':async()=>{if(process.platform!=='darwin')throw Error();await access('/usr/bin/say');return 'say';},
+ '千问 TTS':()=>process.env.QWEN_TTS_API_KEY?'已设置环境变量（未调用）':'可在工作台输入 Key（未调用）',
  'Edge TTS':async()=>{await exec(process.env.EDGE_TTS_PATH||'edge-tts',['--help'],opts);return '命令可用（未联网验证）';}
  };
  return Object.fromEntries(await Promise.all(Object.entries(checks).map(async([k,fn])=>[k,await check(fn)])));

@@ -1,4 +1,5 @@
-import { chromium } from 'playwright';
+import {launchBrowser} from './browser.mjs';
+import {normalizeVideoAssets} from './video.mjs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import {audioArgs} from './sound.mjs';
@@ -19,15 +20,14 @@ export async function renderVideo({project,output,audio,silent=false,signal,onPr
   const abort=()=>{encoder?.kill();void browser?.close().catch(()=>{});};
   signal?.addEventListener('abort',abort,{once:true});
   try{
-    check();browser=await chromium.launch({headless:true,...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{})});check();
+    check();work=await mkdtemp(output+'.audio-');const prepared=await normalizeVideoAssets(project,{folder:work,signal});browser=await launchBrowser();check();
     const page=await browser.newPage({viewport:{width:1920,height:1080},deviceScaleFactor:1});
     await page.route('**/*',route=>/^(file:|data:|blob:)/.test(route.request().url())?route.continue():route.abort());
     await page.goto(pathToFileURL(template).href);
-    const info=await page.evaluate(data=>window.newsStudio.load(data),project);
+    const info=await page.evaluate(data=>window.newsStudio.load(data),prepared);
     const fps=60,frames=Math.min(Math.round(info.duration*fps),maxFrames),duration=frames/fps;
     if(!Number.isInteger(frames)||frames<1)throw Error('帧数无效');
     const args=['-hide_banner','-loglevel','error','-y','-f','image2pipe','-framerate','60','-vcodec','png','-i','pipe:0'];
-    work=await mkdtemp(output+'.audio-');
     const mix=await audioArgs({project,info,duration,voice:audio?resolve(audio):undefined,folder:work,silent});
     args.push(...mix.inputs,'-map','0:v:0',...mix.map);
     args.push('-c:v','libx264','-preset','fast','-crf','18','-pix_fmt','yuv420p','-r','60','-t',duration.toFixed(6),'-movflags','+faststart',tmp);
@@ -36,7 +36,7 @@ export async function renderVideo({project,output,audio,silent=false,signal,onPr
     done=new Promise((res,rej)=>{encoder.once('error',rej);encoder.once('close',code=>code===0?res():rej(Error('FFmpeg 失败：'+(stderr||code))));});done.catch(()=>{});
     for(let i=0;i<frames;i++){
       check();if(encoder.exitCode!==null||encoder.stdin.destroyed){await done;throw Error('编码器提前结束');}
-      const png=await page.evaluate(t=>{window.newsStudio.renderAt(t);return document.getElementById('screen').toDataURL('image/png').split(',')[1];},i/fps);
+      const png=await page.evaluate(async t=>{await window.newsStudio.renderAtAsync(t);return document.getElementById('screen').toDataURL('image/png').split(',')[1];},i/fps);
       if(!encoder.stdin.write(Buffer.from(png,'base64')))await Promise.race([once(encoder.stdin,'drain'),done.then(()=>{throw Error('编码器提前结束');})]);
       if(i%60===0||i===frames-1)onProgress({frame:i+1,frames});
     }
