@@ -161,12 +161,11 @@ export function createStudio({root=join(homedir(),'.0xai-daily-news','projects')
       }
       if(b.action==='qwenPreview'){
         if(b.allowNetwork!==true||!['qwen','qwen-pay'].includes(b.provider))throw Error('请明确同意所选千问模式的在线语音合成');
-        const {qwenSpeech,QWEN_VOICE}=await import('./qwen-tts.mjs');
-        const voice=typeof b.voice==='string'&&b.voice.trim()?b.voice.trim():QWEN_VOICE;
-        if(!/^[\p{L}\p{N} _.-]{1,80}$/u.test(voice)||voice.startsWith('-'))throw Error('无效音色');
+        const {qwenSpeech,qwenVoice,speechMime}=await import('./qwen-tts.mjs');
+        const voice=qwenVoice(b.voice);
         const token=await resolveQwenToken(b.provider,b.token);
         const bytes=await qwenSpeech('大家好，这里是零叉 AI，每日人工智能新闻。',{token,mode:b.provider==='qwen-pay'?'pay':'plan',voice,signal:request.signal});
-        return new Response(bytes,{headers:{'content-type':'audio/wav','cache-control':'no-store'}});
+        return new Response(bytes,{headers:{'content-type':speechMime(bytes),'content-length':String(bytes.length),'cache-control':'no-store'}});
       }
       if(b.action==='installBrowser'){if([...jobs.values()].some(j=>j.status==='running'))throw Error('当前有语音或视频任务运行，请完成后再安装 Chromium');const {installBrowser}=await import('./browser.mjs');const result=await installBrowser();return json(result);}if(b.action==='environment'){const {checkEnvironment}=await import('./environment.mjs');return json(await checkEnvironment());}const key=b.key;folder(key);
       if(b.action==='read')return json({state:safeState(await read(key)),job:publicJob(jobs.get(key))});

@@ -76,9 +76,11 @@ test('TTS keys are saved in the DSH credential store and reused without exposing
   const before=globalThis.fetch;
   try{
    let calls=0;
-   globalThis.fetch=async()=>{calls++;return calls===1?Response.json({output:{audio:{url:'https://example.com/audio.wav'}}}):new Response(Buffer.from('RIFFtest'));};
+   globalThis.fetch=async()=>{calls++;return calls===1?Response.json({output:{audio:{url:'https://example.com/audio.wav'}}}):new Response(Buffer.from([73,68,51,4,0,0,0,0,0,0,255,251,144,100]));};
    const preview=await req('qwenPreview',{provider:'qwen',voice:'longanhuan_v3.6',allowNetwork:true});
-   assert.equal(preview.status,200);assert.equal(calls,2);
+   assert.equal(preview.status,200);assert.equal(preview.headers.get('content-type'),'audio/mpeg');assert.equal(calls,2);
+   assert.equal(Buffer.from(await preview.arrayBuffer()).subarray(0,3).toString(),'ID3');
+   const bad=await req('qwenPreview',{provider:'qwen',voice:'qwen-audio-3.0-tts-plus',allowNetwork:true});assert.equal(bad.status,400);assert.match((await bad.json()).error,/不是音色/);assert.equal(calls,2);
   }finally{globalThis.fetch=before;}
   const deleted=await (await req('ttsSettingsDelete',{provider:'qwen'})).json();assert.equal(deleted.credentials.plan.configured,false);assert.equal(deleted.credentials.pay.configured,true);assert.equal(values.has('QWEN_TTS_API_KEY'),false);
  }finally{studio.close();await rm(root,{recursive:true,force:true});}

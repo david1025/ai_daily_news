@@ -23,3 +23,17 @@ test('explicit pay mode uses only pay endpoint; wrong mode never sends a request
 });
 
 test('Qwen surfaces provider 400 details without exposing request credentials',async()=>{const fetcher=async()=>new Response(JSON.stringify({code:'InvalidParameter',message:'unsupported sample rate',request_id:'req-test'}),{status:400,headers:{'content-type':'application/json'}});await assert.rejects(qwenSpeech('测试',{token:'sk-sp-test123456',fetcher}),/HTTP 400.*InvalidParameter.*unsupported sample rate.*req-test/);});
+
+test('preview MIME follows audio bytes and rejects non-audio responses',async()=>{
+ const {speechMime,qwenVoice}=await import('../qwen-tts.mjs');
+ const {wavFromPcm}=await import('../voice.mjs');
+ assert.equal(speechMime(wavFromPcm(Buffer.alloc(4800))),'audio/wav');
+ assert.equal(speechMime(Buffer.from([73,68,51,4,0,0,0,0,0,0,255,251,144,100])),'audio/mpeg');
+ assert.throws(()=>speechMime(Buffer.from('<html>error</html>')),/MP3\/WAV/);
+ assert.equal(qwenVoice(''),'longanhuan_v3.6');
+ assert.throws(()=>qwenVoice('qwen-audio-3.0-tts-plus'),/不是音色/);
+});
+test('provider errors redact echoed API key',async()=>{
+ const token='sk-sp-fake-secret';
+ await assert.rejects(qwenSpeech('测试',{token,fetcher:async()=>Response.json({message:'invalid '+token},{status:401})}),e=>e.message.includes('[已隐藏]')&&!e.message.includes(token));
+});

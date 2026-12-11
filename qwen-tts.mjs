@@ -16,7 +16,19 @@ export function validateQwenToken(token,mode='plan'){
  if(!/^[\x21-\x7e]+$/.test(key))throw Error('API Key 含非 ASCII 字符，请复制原始 Key');
  return key;
 }
+export function qwenVoice(value){
+ const voice=typeof value==='string'&&value.trim()?value.trim():QWEN_VOICE;
+ if(/^qwen-audio-/i.test(voice))throw Error('音色栏填写的是模型名称，不是音色。请清空使用默认音色 longanhuan_v3.6，或填写有效音色。');
+ if(!/^[\p{L}\p{N} _.-]{1,80}$/u.test(voice)||voice.startsWith('-'))throw Error('无效音色名称');
+ return voice;
+}
+export function speechMime(bytes){
+ if(bytes.length>=44&&bytes.subarray(0,4).toString()==='RIFF'&&bytes.subarray(8,12).toString()==='WAVE')return 'audio/wav';
+ if(bytes.length>=10&&(bytes.subarray(0,3).toString()==='ID3'||(bytes[0]===0xff&&(bytes[1]&0xe0)===0xe0&&(bytes[1]&0x18)!==0x08&&(bytes[1]&6)!==0)))return 'audio/mpeg';
+ throw Error('千问返回的音频不是可识别的 MP3/WAV 格式，无法试听。');
+}
 export async function qwenSpeech(text,{token,mode='plan',voice=QWEN_VOICE,signal,fetcher=fetch}={}){
+ voice=qwenVoice(voice);
  const key=validateQwenToken(token,mode),endpoint=mode==='pay'?QWEN_PAY_ENDPOINT:QWEN_TTS_ENDPOINT;
  const timeout=AbortSignal.timeout(90000),combined=signal?AbortSignal.any([signal,timeout]):timeout;
  let response;try{response=await fetcher(endpoint,{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify({model:'qwen-audio-3.0-tts-plus',input:{text,voice,format:'mp3',sample_rate:22050}}),signal:combined});}catch{throw Error('千问 TTS 请求失败或超时，请检查网络');}
@@ -24,7 +36,7 @@ export async function qwenSpeech(text,{token,mode='plan',voice=QWEN_VOICE,signal
   let detail='',code='',requestId='';
   try{const payload=await response.json();detail=String(payload.message||payload.error?.message||payload.error||'').slice(0,700);code=String(payload.code||payload.error?.code||'').slice(0,100);requestId=String(payload.request_id||payload.requestId||'').slice(0,100);}catch{}
   const hint=response.status===400?'；请求参数或音色不符合接口要求':response.status===401||response.status===403?'；请检查 Key、套餐权限或 IP 白名单':response.status===429?'；请求限流或套餐额度不足':'';
-  throw Error('千问 TTS HTTP '+response.status+hint+(code?' ['+code+']':'')+(detail?'：'+detail:'')+(requestId?'（request_id: '+requestId+'）':''));
+  throw Error(('千问 TTS HTTP '+response.status+hint+(code?' ['+code+']':'')+(detail?'：'+detail:'')+(requestId?'（request_id: '+requestId+'）':'')).split(key).join('[已隐藏]'));
 }
  const data=await response.json();let url=data?.output?.audio?.url;
  if(typeof url==='string'&&url.startsWith('http://')){const u=new URL(url);if(u.hostname.endsWith('.aliyuncs.com')){u.protocol='https:';url=u.href;}}

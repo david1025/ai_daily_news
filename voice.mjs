@@ -1,4 +1,4 @@
-import {qwenSpeech,QWEN_VOICE,validateQwenToken} from './qwen-tts.mjs';
+import {qwenSpeech,qwenVoice,validateQwenToken} from './qwen-tts.mjs';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {mkdtemp,writeFile,rm,mkdir} from 'node:fs/promises';
@@ -48,7 +48,7 @@ export async function synthesizeProject(project,{folder,provider='macos',voice,t
   if(provider!=='macos'&&!allowNetwork)throw Error('在线 TTS 会发送口播文本，请明确授权');
   const isQwen=provider==='qwen'||provider==='qwen-pay',mode=provider==='qwen-pay'?'pay':'plan';
   if(isQwen)token=validateQwenToken(token,mode);
-  voice=voice||(isQwen?QWEN_VOICE:provider==='edge'?'zh-CN-YunxiNeural':'Tingting');
+  voice=isQwen?qwenVoice(voice):voice||(provider==='edge'?'zh-CN-YunxiNeural':'Tingting');
   if(!/^[\p{L}\p{N} _.-]{1,80}$/u.test(voice)||voice.startsWith('-'))throw Error('无效音色名称');
   const temp=await mkdtemp(join(tmpdir(),'0xai-tts-'));let count=0;
   const synthesize=async(text,{signal})=>{
