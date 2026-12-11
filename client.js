@@ -58,7 +58,7 @@ window.__ModuleLoader__.load({
       function backFromSettings(){setView(settingsFrom==='editor'?'editor':'home');}
       async function loadEnvironment(){setEnvBusy(true);try{const result=await api({action:'environment'});setEnvironment(result);setEnvMessage('检测完成 · '+new Date(result.checkedAt).toLocaleString('zh-CN'));}catch(e){setEnvMessage('检测失败：'+e.message);}finally{setEnvBusy(false);}}
       useEffect(()=>{if(view==='settings')loadEnvironment();},[view]);
-      async function installChromium(){if(running){setEnvMessage('当前有任务运行，请完成后再安装 Chromium。');return;}if(!confirm('将下载并安装与当前插件 Playwright 版本匹配的 Chromium，是否继续？'))return;setEnvBusy(true);setEnvMessage('正在下载 Chromium，首次安装可能需要几分钟，请不要关闭插件……');try{const result=await api({action:'installBrowser'});setEnvMessage('Chromium 安装完成 · '+(result.version||'已安装'));const check=await api({action:'environment'});setEnvironment(check);}catch(e){setEnvMessage('安装失败：'+e.message+'。可使用下方命令手动安装。');}finally{setEnvBusy(false);}}
+      async function installChromium(){if(running){setEnvMessage('当前有任务运行，请完成后再安装 Chromium。');return;}if(!confirm('将下载并安装与当前插件 Playwright 版本匹配的 Chromium，是否继续？'))return;setEnvBusy(true);setEnvMessage('正在下载 Chromium，首次安装可能需要几分钟，请不要关闭插件……');try{const result=await api({action:'installBrowser'});setEnvMessage('Chromium 安装完成（Playwright '+(result.version||'当前版本')+'）');const check=await api({action:'environment'});setEnvironment(check);}catch(e){setEnvMessage('安装失败：'+e.message+'。可使用下方命令手动安装。');}finally{setEnvBusy(false);}}
       async function copyInstallCommand(command){if(!command)return;try{if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(command);else throw Error('clipboard unavailable');setEnvMessage('安装命令已复制，请在本机终端执行。');}catch{try{const el=document.createElement('textarea');el.value=command;el.style.position='fixed';el.style.opacity='0';document.body.appendChild(el);el.select();const ok=document.execCommand('copy');el.remove();setEnvMessage(ok?'安装命令已复制，请在本机终端执行。':'复制失败，请选中命令手动复制。');}catch{setEnvMessage('复制失败，请选中命令手动复制。');}}}
       const environmentStatus={ok:'正常',configured:'已配置',configurable:'可配置',missing:'未安装',warning:'需要处理',not_applicable:'不适用'};
       const statusOf=x=>x.job?.status==='running'?'制作中':x.hasVideo?'已有成片':x.hasAudio?'已生成口播':x.newsCount?'待导出':'待采集';
@@ -70,7 +70,7 @@ window.__ModuleLoader__.load({
         const cards=envItems.filter(x=>x.group===group).map(x=>{
           const actions=[];
           if(x.action==='installBrowser')actions.push(b(envBusy?'正在安装…':'一键安装 Chromium',installChromium,envBusy||running));
-          if(x.installCommand&&x.action!=='installBrowser')actions.push(b('复制安装命令',()=>copyInstallCommand(x.installCommand),envBusy));
+          if(x.installCommand)actions.push(b('复制安装命令',()=>copyInstallCommand(x.installCommand),envBusy));
           return h('article',{className:'settings-env-card',key:x.id},
             h('div',{className:'settings-env-card-top'},h('h3',null,x.name),h('span',{className:'settings-status '+x.status},environmentStatus[x.status]||x.status)),
             h('p',null,x.detail),
@@ -115,6 +115,7 @@ window.__ModuleLoader__.load({
           ):h('div',{className:'settings-empty'},envBusy?'正在检测全部运行环境…':'尚未检测环境'),
           envBusy?h('div',{className:'settings-message'},'正在读取环境状态；安装 Chromium 时可能需要几分钟。'):null,
           envMessage?h('div',{className:'settings-message'},envMessage):null,
+          h('div',{className:'settings-note'},'安装 FFmpeg、字体等系统组件后，如果状态没有更新，请重启 DeepSeek Harness，再点击重新检测。'),
           envItems.length?envGroupViews:null,
           h('section',{className:'settings-section'},
             h('div',{className:'settings-section-head'},h('div',null,h('h2',null,'语音服务设置'),h('p',null,'API Key 只保留在当前插件页面内存，不写入项目文件或历史记录。'))),

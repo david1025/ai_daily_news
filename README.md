@@ -63,3 +63,6 @@ node render.mjs project.json daily-news.mp4 narration.wav
 - 缺少 Chromium 可在页面内一键安装与当前 Playwright 版本匹配的浏览器；FFmpeg、Python、Edge TTS、Linux 中文字体等提供当前操作系统对应的安装命令和复制按钮。不会自动安装系统级软件或擅自提权。
 - 设置页同时承载 TTS 服务选择、音色、临时 Key 和在线服务授权；Key 仅留在页面内存，不写入项目文件或历史记录。检测不会调用在线 TTS，不消耗额度。
 - 环境诊断 API 返回完整清单；Chromium 安装期间禁止与语音/视频任务并行，安装完成后自动重新检测。
+
+## 0.8.1 安装操作补充
+- Chromium 同时提供一键安装和手动命令复制；安装结果明确显示对应 Playwright 版本。系统依赖安装后提示重启 DSH 并重新检测。
