@@ -19,8 +19,13 @@ export function validateQwenToken(token,mode='plan'){
 export async function qwenSpeech(text,{token,mode='plan',voice=QWEN_VOICE,signal,fetcher=fetch}={}){
  const key=validateQwenToken(token,mode),endpoint=mode==='pay'?QWEN_PAY_ENDPOINT:QWEN_TTS_ENDPOINT;
  const timeout=AbortSignal.timeout(90000),combined=signal?AbortSignal.any([signal,timeout]):timeout;
- let response;try{response=await fetcher(endpoint,{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify({model:'qwen-audio-3.0-tts-plus',input:{text,voice,format:'wav',sample_rate:24000,instruction:'以自然、清晰、专业的中文科技新闻播报风格朗读，语速适中，避免机械腔。'}}),signal:combined});}catch{throw Error('千问 TTS 请求失败或超时，请检查网络');}
- if(!response.ok)throw Error(response.status===401||response.status===403?'千问鉴权失败（HTTP '+response.status+'）：请检查 Key、计费模式、权限或 IP 白名单':response.status===429?'千问请求限流或额度不足（HTTP 429）':'千问 TTS HTTP '+response.status+'；请检查模型、音色或额度');
+ let response;try{response=await fetcher(endpoint,{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify({model:'qwen-audio-3.0-tts-plus',input:{text,voice,format:'mp3',sample_rate:22050}}),signal:combined});}catch{throw Error('千问 TTS 请求失败或超时，请检查网络');}
+ if(!response.ok){
+  let detail='',code='',requestId='';
+  try{const payload=await response.json();detail=String(payload.message||payload.error?.message||payload.error||'').slice(0,700);code=String(payload.code||payload.error?.code||'').slice(0,100);requestId=String(payload.request_id||payload.requestId||'').slice(0,100);}catch{}
+  const hint=response.status===400?'；请求参数或音色不符合接口要求':response.status===401||response.status===403?'；请检查 Key、套餐权限或 IP 白名单':response.status===429?'；请求限流或套餐额度不足':'';
+  throw Error('千问 TTS HTTP '+response.status+hint+(code?' ['+code+']':'')+(detail?'：'+detail:'')+(requestId?'（request_id: '+requestId+'）':''));
+}
  const data=await response.json();let url=data?.output?.audio?.url;
  if(typeof url==='string'&&url.startsWith('http://')){const u=new URL(url);if(u.hostname.endsWith('.aliyuncs.com')){u.protocol='https:';url=u.href;}}
  if(typeof url!=='string'||!url.startsWith('https://'))throw Error('千问 TTS 未返回可用 HTTPS 音频，检查模型、音色与额度');

@@ -6,7 +6,7 @@ test('Qwen uses native token plan API and never forwards bearer to audio downloa
  const calls=[];const bytes=Buffer.from('RIFFtest');
  const fetcher=async(url,options)=>{calls.push([url,options]);return calls.length===1?Response.json({output:{audio:{url:'https://example.com/voice.wav'}}}):new Response(bytes);};
  const out=await qwenSpeech('新闻播报',{token:'sk-sp-test123456',fetcher});
- assert.ok(out.equals(bytes));assert.equal(calls[0][0],QWEN_TTS_ENDPOINT);assert.equal(calls[0][1].headers.Authorization,'Bearer sk-sp-test123456');assert.equal(JSON.parse(calls[0][1].body).model,'qwen-audio-3.0-tts-plus');assert.equal(calls[1][1].headers,undefined);
+ assert.ok(out.equals(bytes));assert.equal(calls[0][0],QWEN_TTS_ENDPOINT);assert.equal(calls[0][1].headers.Authorization,'Bearer sk-sp-test123456');assert.equal(JSON.parse(calls[0][1].body).model,'qwen-audio-3.0-tts-plus');assert.equal(calls[1][1].headers,undefined);const request=JSON.parse(calls[0][1].body);assert.deepEqual(request,{model:'qwen-audio-3.0-tts-plus',input:{text:'新闻播报',voice:'longanhuan_v3.6',format:'mp3',sample_rate:22050}});
 });
 test('legacy image and video assets retain independent narration',()=>{const p=normalizeProject({date:'2026-12-10',news:[{summary:'画面',narration:'独立解说',assets:[{video:'data:video/mp4;base64,AAAA',start:2,end:5,description:'演示'}]}]});assert.equal(p.news[0].narration,'独立解说');assert.equal(p.news[0].assets[0].start,2);assert.equal(p.news[0].assets[0].video,'data:video/mp4;base64,AAAA');});
 
@@ -21,3 +21,5 @@ test('explicit pay mode uses only pay endpoint; wrong mode never sends a request
  await assert.rejects(qwenSpeech('测试',{token:'sk-ws-test',fetcher}),/套餐模式/);assert.equal(calls.length,0);
  await qwenSpeech('测试',{token:'sk-ws-test',mode:'pay',fetcher});assert.equal(calls[0][0],QWEN_PAY_ENDPOINT);assert.match(calls[1][0],/^https:/);assert.equal(calls[1][1].headers,undefined);
 });
+
+test('Qwen surfaces provider 400 details without exposing request credentials',async()=>{const fetcher=async()=>new Response(JSON.stringify({code:'InvalidParameter',message:'unsupported sample rate',request_id:'req-test'}),{status:400,headers:{'content-type':'application/json'}});await assert.rejects(qwenSpeech('测试',{token:'sk-sp-test123456',fetcher}),/HTTP 400.*InvalidParameter.*unsupported sample rate.*req-test/);});

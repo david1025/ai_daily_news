@@ -48,3 +48,6 @@ node render.mjs project.json daily-news.mp4 narration.wav
 
 ## 0.6.1 千问鉴权修复
 区分未输入、掩码、Key 类型错误和服务端鉴权失败；去除无依据的长度限制，兼容粘贴前后空白、Bearer 前缀及零宽字符。Token Plan 与按量模式分开选择，禁止自动付费回退。按量 Key 用 QWEN_PAY_API_KEY（或页面输入），仅在明确同意后调用。设置中增加一句话试听（会消耗相应额度或产生费用），不必生成整期新闻。Key 不落盘、不进入新闻数据，试听下载不携带 Bearer。真实服务需用户本地验收。
+
+## 0.6.2 字幕与千问 TTS 修复
+千问 Token Plan TTS 按官方 Token Plan 示例发送 `qwen-audio-3.0-tts-plus`、`mp3`、22050 Hz，不再传入通用 TTS 未声明的 instruction 字段；MP3 下载后交由 FFmpeg 解码为内部 PCM。HTTP 错误现在保留供应商 message/code/request_id，便于定位 400。片头/片尾信息胶囊文字改为水平和垂直居中。新闻场景字幕上移避开底栏；缺少 narration/cues 时，以 impact、summary、headline 作为字幕兜底。新增字幕实际画布可见性回归测试。

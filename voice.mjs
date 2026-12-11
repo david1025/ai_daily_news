@@ -52,7 +52,7 @@ export async function synthesizeProject(project,{folder,provider='macos',voice,t
   if(!/^[\p{L}\p{N} _.-]{1,80}$/u.test(voice)||voice.startsWith('-'))throw Error('无效音色名称');
   const temp=await mkdtemp(join(tmpdir(),'0xai-tts-'));let count=0;
   const synthesize=async(text,{signal})=>{
-    const file=join(temp,'part-'+(++count)+(isQwen?'.wav':provider==='edge'?'.mp3':'.aiff'));
+    const file=join(temp,'part-'+(++count)+(isQwen?'.mp3':provider==='edge'?'.mp3':'.aiff'));
     const options={signal,timeout:120000,maxBuffer:4*1024*1024,windowsHide:true};
     if(isQwen)await writeFile(file,await qwenSpeech(text,{token,mode,voice,signal}));
     else if(provider==='edge')await exec(process.env.EDGE_TTS_PATH||'edge-tts',['--voice',voice,'--text',text,'--write-media',file],options);
