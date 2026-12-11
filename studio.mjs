@@ -129,7 +129,7 @@ export function createStudio({root=join(homedir(),'.0xai-daily-news','projects')
         const bytes=await qwenSpeech('大家好，这里是零叉 AI，每日人工智能新闻。',{token:b.token,mode:b.provider==='qwen-pay'?'pay':'plan',voice,signal:request.signal});
         return new Response(bytes,{headers:{'content-type':'audio/wav','cache-control':'no-store'}});
       }
-      if(b.action==='installBrowser'){const {installBrowser}=await import('./browser.mjs');return json(await installBrowser());}if(b.action==='environment'){const {checkEnvironment}=await import('./environment.mjs');return json(await checkEnvironment());}const key=b.key;folder(key);
+      if(b.action==='installBrowser'){if([...jobs.values()].some(j=>j.status==='running'))throw Error('当前有语音或视频任务运行，请完成后再安装 Chromium');const {installBrowser}=await import('./browser.mjs');const result=await installBrowser();return json(result);}if(b.action==='environment'){const {checkEnvironment}=await import('./environment.mjs');return json(await checkEnvironment());}const key=b.key;folder(key);
       if(b.action==='read')return json({state:safeState(await read(key)),job:publicJob(jobs.get(key))});
       if(b.action==='save')return json({state:safeState(await save(key,b.project,{expected:b.revision}))});
       if(b.action==='start')return json({job:await start(key,b)});

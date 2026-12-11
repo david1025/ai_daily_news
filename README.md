@@ -57,3 +57,9 @@ node render.mjs project.json daily-news.mp4 narration.wav
 - 历史卡片展示日期、首条新闻标题、新闻数量、配音/成片状态；点击恢复原项目。任务仍在插件进程执行，回到节目库不取消任务。
 - 字幕只依据独立 narration 或真实 TTS cues，不再将 headline、summary、impact 当字幕；过滤“我是字幕”等占位文案。字幕置于底部品牌线以上的安全区，半透明底、最多两行；片头片尾无新闻字幕。
 - 新闻字段明确分为 headline（画面标题）、summary（画面事实）、impact（画面观点）、narration（独立完整口播）。Agent 必须填真实内容，不允许占位；duration 可省略，由系统根据口播字数估算，TTS 后按实际 PCM 时长自动校准。手动编辑口播时更新预估时长并清除旧字幕时间轴。
+
+## 0.8.0 设置页与环境诊断
+- 独立设置页列出 Node.js、npm、Playwright、Chromium、FFmpeg/H.264/AAC、中文字体、Python、Edge TTS、macOS say、千问 Token Plan/按量配置状态及项目目录读写权限；显示检测结果、版本、必需/可选属性和检测命令。
+- 缺少 Chromium 可在页面内一键安装与当前 Playwright 版本匹配的浏览器；FFmpeg、Python、Edge TTS、Linux 中文字体等提供当前操作系统对应的安装命令和复制按钮。不会自动安装系统级软件或擅自提权。
+- 设置页同时承载 TTS 服务选择、音色、临时 Key 和在线服务授权；Key 仅留在页面内存，不写入项目文件或历史记录。检测不会调用在线 TTS，不消耗额度。
+- 环境诊断 API 返回完整清单；Chromium 安装期间禁止与语音/视频任务并行，安装完成后自动重新检测。
