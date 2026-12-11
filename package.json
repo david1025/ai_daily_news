@@ -1,6 +1,6 @@
 {
   "name": "dsh-ai-daily-news",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "description": "0xAI daily news HTML studio and deterministic MP4 tools for DeepSeek Harness",
   "type": "module",
   "exports": {

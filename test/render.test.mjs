@@ -38,3 +38,25 @@ test('placeholder cues are suppressed and no visual-copy subtitle fallback is ge
  const browser=await launchBrowser();
  try{const page=await browser.newPage();await page.goto(pathToFileURL(fileURLToPath(new URL('../index.html',import.meta.url))).href);const info=await page.evaluate(async()=>window.newsStudio.load({date:'2026-12-11',news:[{headline:'标题',summary:'画面摘要',impact:'画面观点',duration:8,narration:'',cues:[{start:0,end:2,text:'我是字幕'}]}]}));assert.equal(info.captions.length,0);}finally{await browser.close();}
 });
+
+
+test('news scene uses consistent safe margins and a calmer cross-dissolve',async()=>{
+ const browser=await launchBrowser();
+ try{
+  const page=await browser.newPage({viewport:{width:1920,height:1080}});
+  await page.goto(pathToFileURL(fileURLToPath(new URL('../index.html',import.meta.url))).href);
+  const base={date:'2026-12-11',brand:'0xAI',accent:'brand',format:'landscape',news:[{category:'模型动态',headline:'第一条新闻标题',summary:'已经核实的新闻事实。',impact:'这件事值得关注的原因。',source:'官方新闻稿',duration:8,narration:'这是一段独立的新闻口播内容。'},{category:'产品更新',headline:'第二条新闻标题',summary:'另一条已核实的新闻事实。',impact:'另一个值得关注的角度。',source:'产品官方博客',duration:8,narration:'这是第二段独立的新闻口播内容。'}]};
+  const landscape=await page.evaluate(p=>window.newsStudio.load(p),base);
+  assert.equal(landscape.layout.categoryGap,36,'category label should sit clear of the header rule');
+  assert.equal(landscape.layout.sourceGap,28,'source should be separated from the card');
+  assert.equal(landscape.layout.rightMargin,90,'right card should share the 90px safe margin');
+  assert.equal(landscape.layout.margin,90,'left content should share the same safe margin');
+  assert.ok(landscape.layout.sourceY+2*23*1.2<landscape.layout.footerLineY-70,'source text should stay clear of the footer safe area');
+  assert.equal(landscape.transitionSeconds,.82,'news transitions should be a deliberate cross-dissolve, not a hard cut');
+  for(const time of [3.5,3.7,3.91,4.1,11.5,11.8])await page.evaluate(t=>window.newsStudio.renderAt(t),time);
+  const portrait=await page.evaluate(p=>window.newsStudio.load({...p,format:'portrait'}),base);
+  assert.equal(portrait.layout.categoryGap,44,'portrait label should keep its existing generous header gap');
+  assert.equal(portrait.layout.rightMargin,66,'portrait layout should keep equal side safe margins');
+  assert.ok(portrait.layout.sourceY<portrait.layout.footerLineY-100,'portrait source should stay clear of the footer');
+ }finally{await browser.close();}
+});
