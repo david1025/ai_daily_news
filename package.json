@@ -1,7 +1,7 @@
 {
   "name": "dsh-ai-daily-news",
-  "version": "0.8.5",
-  "description": "0xAI daily news HTML studio and deterministic MP4 tools for DeepSeek Harness",
+  "version": "0.8.6",
+  "description": "0xAI daily AI news video studio with original music bed and 1080P 60fps MP4 export",
   "type": "module",
   "exports": {
     ".": "./plugin.mjs",

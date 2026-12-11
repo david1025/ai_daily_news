@@ -80,3 +80,28 @@ test('dense bilingual news uses measured non-overlapping content and caption zon
   }
  }finally{await browser.close();}
 });
+
+test('intro reveals the animated logo first, then title and subtitle',async()=>{
+ const browser=await launchBrowser();
+ try{
+  const page=await browser.newPage({viewport:{width:1920,height:1080}});
+  await page.goto(pathToFileURL(fileURLToPath(new URL('../index.html',import.meta.url))).href);
+  await page.evaluate(()=>window.newsStudio.load({date:'2026-12-11',brand:'0xAI',subtitle:'每天几分钟，了解 AI 新动态',news:[{headline:'测试',duration:6}]}));
+  const bright=async t=>page.evaluate(async t=>{await window.newsStudio.renderAt(t);const c=document.getElementById('screen'),g=c.getContext('2d'),d=g.getImageData(650,340,620,190).data;let count=0;for(let i=0;i<d.length;i+=4)if(d[i]>190&&d[i+1]>190&&d[i+2]>190)count++;return count;},t);
+  const early=await bright(.45),late=await bright(2.1);
+  assert.ok(late>early+120,'headline should fade in only after the logo typing reveal');
+  const a=await page.evaluate(async()=>{await window.newsStudio.renderAt(.2);return document.getElementById('screen').toDataURL();});
+  const b=await page.evaluate(async()=>{await window.newsStudio.renderAt(.9);return document.getElementById('screen').toDataURL();});
+  assert.notEqual(a,b,'intro background animation should move between frames');
+ }finally{await browser.close();}
+});
+test('MP4 export includes original background music by default even without narration',async()=>{
+ const folder=await mkdtemp(join(tmpdir(),'news-default-bgm-'));
+ try{
+  const out=join(folder,'bgm.mp4');
+  const result=await renderVideo({project:{date:'2026-12-11',news:[{headline:'无口播也有音乐',duration:6}]},output:out,maxFrames:60});
+  assert.equal(result.audio,true);
+  const probe=JSON.parse(execFileSync('ffprobe',['-v','error','-select_streams','a:0','-show_entries','stream=codec_name','-of','json',out],{encoding:'utf8'})).streams[0];
+  assert.equal(probe.codec_name,'aac');
+ }finally{await rm(folder,{recursive:true,force:true});}
+});
