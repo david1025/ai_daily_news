@@ -49,3 +49,37 @@ test('project library lists saved projects newest first without exposing project
  try{const p={date:'2026-12-10',news:[{headline:'历史节目A',summary:'事实',impact:'观点',narration:'这是一段口播内容。',source:'来源',url:'https://example.com',duration:8}]};await studio.saveAgent(a,p);await new Promise(r=>setTimeout(r,5));await studio.saveAgent(b,{...p,date:'2026-12-11',news:[{...p.news[0],headline:'历史节目B'}]});const response=await req(),body=await response.json();assert.equal(response.status,200);assert.deepEqual(body.projects.map(x=>x.key),[b,a]);assert.equal(body.projects[0].title,'历史节目B');assert.equal(body.projects[0].newsCount,1);assert.equal('project' in body.projects[0],false);}finally{studio.close();await rm(root,{recursive:true,force:true});}
 });
 test('speech duration is estimated from narration length and clamped',()=>{assert.equal(estimateSpeechDuration('短消息。'),6);assert.ok(estimateSpeechDuration('这是一个较长的人工智能模型发布消息，包含核心能力、开放范围、发布时间和实际应用影响。')>estimateSpeechDuration('模型发布。'));assert.equal(estimateSpeechDuration('人工智能'.repeat(500)),60);});
+
+
+test('TTS keys are saved in the DSH credential store and reused without exposing their values',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'studio-tts-')),values=new Map();let usedToken;
+ const credentials={
+  async resolve(ref){const value=values.get(ref);return value?{value,source:'file'}:undefined;},
+  async describe(ref){const value=values.get(ref);return value?{configured:true,source:'file',masked:ref==='QWEN_TTS_API_KEY'?'sk-sp-••••5678':'sk-••••',writable:true}:{configured:false,writable:true};},
+  async set(ref,value){values.set(ref,value);},
+  async unset(ref){values.delete(ref);}
+ };
+ const studio=createStudio({root,credentials,voice:async(p,{folder,token})=>{usedToken=token;await writeFile(join(folder,'narration.wav'),'voice');return {project:p};}});
+ const key='f'.repeat(64),p={date:'2026-12-11',news:[{headline:'测试新闻',summary:'测试事实',impact:'测试观点',narration:'这是测试口播。',source:'官方来源',url:'https://example.com/news',duration:8}]};
+ const req=(action,body={})=>studio.handle(new Request('http://localhost/api/ai-daily-news.studio',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action,...body})}));
+ try{
+  const initial=await (await req('ttsSettingsRead')).json();assert.equal(initial.credentials.plan.configured,false);
+  const savedResponse=await req('ttsSettingsSave',{provider:'qwen',token:'sk-sp-test123456'}),saved=await savedResponse.json();
+  assert.equal(savedResponse.status,200);assert.equal(saved.credentials.plan.configured,true);assert.equal(saved.credentials.plan.source,'file');assert.equal(JSON.stringify(saved).includes('sk-sp-test123456'),false);
+  await req('ttsSettingsSave',{provider:'qwen-pay',token:'sk-ws-test123456'});
+  const both=await (await req('ttsSettingsRead')).json();assert.equal(both.credentials.plan.configured,true);assert.equal(both.credentials.pay.configured,true);
+  await req('ttsSettingsSave',{provider:'qwen',token:''});assert.equal(values.get('QWEN_TTS_API_KEY'),'sk-sp-test123456','blank save must not overwrite the saved key');
+  await studio.saveAgent(key,p);
+  const started=await req('start',{key,revision:1,kind:'voice',provider:'qwen',allowNetwork:true});assert.equal(started.status,200);
+  let state;for(let i=0;i<100;i++){state=await (await req('read',{key})).json();if(state.job.status!=='running')break;await new Promise(r=>setTimeout(r,10));}
+  assert.equal(state.job.status,'succeeded');assert.equal(usedToken,'sk-sp-test123456');
+  const before=globalThis.fetch;
+  try{
+   let calls=0;
+   globalThis.fetch=async()=>{calls++;return calls===1?Response.json({output:{audio:{url:'https://example.com/audio.wav'}}}):new Response(Buffer.from('RIFFtest'));};
+   const preview=await req('qwenPreview',{provider:'qwen',voice:'longanhuan_v3.6',allowNetwork:true});
+   assert.equal(preview.status,200);assert.equal(calls,2);
+  }finally{globalThis.fetch=before;}
+  const deleted=await (await req('ttsSettingsDelete',{provider:'qwen'})).json();assert.equal(deleted.credentials.plan.configured,false);assert.equal(deleted.credentials.pay.configured,true);assert.equal(values.has('QWEN_TTS_API_KEY'),false);
+ }finally{studio.close();await rm(root,{recursive:true,force:true});}
+});

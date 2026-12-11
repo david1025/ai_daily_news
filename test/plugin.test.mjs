@@ -3,12 +3,13 @@ import assert from 'node:assert/strict';
 import {mkdtemp,rm,readFile,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {apply} from '../plugin.mjs';
+import {apply,inject} from '../plugin.mjs';
 import {normalizeProject,estimateSpeechDuration} from '../studio.mjs';
 test('DSH plugin loads, registers and writes agent project with local image',async()=>{
- const dir=await mkdtemp(join(tmpdir(),'daily-news-plugin-'));const registered=new Map();let handler;
+ const dir=await mkdtemp(join(tmpdir(),'daily-news-plugin-'));const registered=new Map();let handler;const credentials={resolve:async()=>undefined,describe:async()=>({configured:false,writable:true}),set:async()=>{},unset:async()=>{}};
+ assert.ok(inject.includes('credentials'));
  try{
-  apply({tools:{register:t=>registered.set(t.name,t)},workingDirectory:{ensure:async()=>dir},inject:(_d,fn)=>fn({connection:{fetch:{register:r=>handler=r.fetch}}}),effect:()=>{}},{studioRoot:join(dir,'state')});
+  apply({credentials,tools:{register:t=>registered.set(t.name,t)},workingDirectory:{ensure:async()=>dir},inject:(_d,fn)=>fn({connection:{fetch:{register:r=>handler=r.fetch}}}),effect:()=>{}},{studioRoot:join(dir,'state')});
   assert.equal(registered.size,3);assert.equal(typeof handler,'function');
   const key='a'.repeat(64);const image='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/dU8AAAAASUVORK5CYII=';
   await writeFile(join(dir,'logo.png'),Buffer.from(image,'base64'));
@@ -21,6 +22,6 @@ test('DSH plugin loads, registers and writes agent project with local image',asy
 test('invalid comparison is discarded',()=>{const p=normalizeProject({date:'2026-12-10',news:[{comparison:{label:'x',unit:'分',rows:[{label:'A',value:-1},{label:'B',value:2}]}}]});assert.equal(p.news[0].comparison,null);});
 
 test('agent content layers are mandatory and placeholders are rejected',async()=>{
- const dir=await mkdtemp(join(tmpdir(),'daily-news-validation-')),registered=new Map();
- try{apply({tools:{register:t=>registered.set(t.name,t)},workingDirectory:{ensure:async()=>dir},inject:()=>{},effect:()=>{}},{studioRoot:join(dir,'state')});const base={date:'2026-12-11',news:[{category:'模型',headline:'真实画面标题',summary:'模型正式发布，支持多模态输入。',impact:'降低复杂任务的使用门槛。',narration:'这次发布值得关注的原因，是它将多模态能力与实际工作流结合起来。',source:'官方博客',url:'https://example.com/news'}]};const result=await registered.get('ai_daily_news_create').execute({project:base},{agent:{}});const saved=JSON.parse(await readFile(join(dir,result.project),'utf8'));assert.equal(saved.news[0].duration,estimateSpeechDuration(saved.news[0].narration));await assert.rejects(registered.get('ai_daily_news_create').execute({project:{...base,news:[{...base.news[0],summary:'这里填写新闻摘要'}]}},{agent:{}}),/不允许使用占位内容/);}finally{await rm(dir,{recursive:true,force:true});}
+ const dir=await mkdtemp(join(tmpdir(),'daily-news-validation-')),registered=new Map();const credentials={resolve:async()=>undefined,describe:async()=>({configured:false,writable:true}),set:async()=>{},unset:async()=>{}};
+ try{apply({credentials,tools:{register:t=>registered.set(t.name,t)},workingDirectory:{ensure:async()=>dir},inject:()=>{},effect:()=>{}},{studioRoot:join(dir,'state')});const base={date:'2026-12-11',news:[{category:'模型',headline:'真实画面标题',summary:'模型正式发布，支持多模态输入。',impact:'降低复杂任务的使用门槛。',narration:'这次发布值得关注的原因，是它将多模态能力与实际工作流结合起来。',source:'官方博客',url:'https://example.com/news'}]};const result=await registered.get('ai_daily_news_create').execute({project:base},{agent:{}});const saved=JSON.parse(await readFile(join(dir,result.project),'utf8'));assert.equal(saved.news[0].duration,estimateSpeechDuration(saved.news[0].narration));await assert.rejects(registered.get('ai_daily_news_create').execute({project:{...base,news:[{...base.news[0],summary:'这里填写新闻摘要'}]}},{agent:{}}),/不允许使用占位内容/);}finally{await rm(dir,{recursive:true,force:true});}
 });

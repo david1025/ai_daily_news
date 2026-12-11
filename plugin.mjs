@@ -2,7 +2,7 @@ import { readFile, writeFile, mkdtemp, realpath, lstat } from 'node:fs/promises'
 import { join, relative, resolve, isAbsolute, sep } from 'node:path';
 import {createStudio,normalizeProject,estimateSpeechDuration} from './studio.mjs';
 export const name='ai-daily-news';
-export const inject=['tools','workingDirectory'];
+export const inject=['tools','workingDirectory','credentials'];
 const str={type:'string'};
 const news={type:'object',required:['category','headline','summary','impact','source','url','narration'],properties:{category:str,headline:str,summary:str,impact:str,source:str,url:str,duration:{type:'integer',minimum:6,maximum:60,description:'可省略；系统根据口播稿估算，TTS 后按真实音频时长校准'},narration:str,image:{type:'string'},layout:{type:'string',enum:['auto','feature','gallery','compare','brief']},assets:{type:'array',maxItems:4,items:{type:'object',properties:{path:str,image:str,video:str,start:{type:'number'},end:{type:'number'},description:str,source:str},additionalProperties:false}},comparison:{type:'object',properties:{label:str,unit:str,rows:{type:'array',maxItems:4,items:{type:'object',properties:{label:str,value:{type:'number'}},required:['label','value']}}},required:['label','unit','rows']},cues:{type:'array',items:{type:'object',required:['start','end','text'],properties:{start:{type:'number'},end:{type:'number'},text:str},additionalProperties:false}}},additionalProperties:false};
 const project={type:'object',required:['date','news'],properties:{date:{type:'string',pattern:'^\\d{4}-\\d{2}-\\d{2}$'},format:{type:'string',enum:['landscape','portrait']},subtitle:str,news:{type:'array',minItems:1,maxItems:20,items:news}},additionalProperties:false};
@@ -41,7 +41,7 @@ async function writeWorkbench(folder,p,audio){
   return html;
 }
 export function apply(ctx,config={}){
-  const studio=createStudio(config.studioRoot?{root:config.studioRoot}:{});
+  const studio=createStudio({...(config.studioRoot?{root:config.studioRoot}:{}),credentials:ctx.credentials});
   ctx.inject?.(['connection'],sub=>sub.connection.fetch.register({path:'/api/ai-daily-news.studio',methods:['POST'],requestBody:'buffered',fetch:studio.handle}));
   ctx.effect?.(()=>()=>studio.close(),'ai-daily-news: jobs');
   function register(name,description,parameters,execute){ctx.tools.register({name,description,parameters,output:{schema:{type:'object',additionalProperties:true},render:(_args,value)=>[{type:'text',text:JSON.stringify(value)}]},execute});}
