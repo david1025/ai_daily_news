@@ -51,3 +51,9 @@ node render.mjs project.json daily-news.mp4 narration.wav
 
 ## 0.6.2 字幕与千问 TTS 修复
 千问 Token Plan TTS 按官方 Token Plan 示例发送 `qwen-audio-3.0-tts-plus`、`mp3`、22050 Hz，不再传入通用 TTS 未声明的 instruction 字段；MP3 下载后交由 FFmpeg 解码为内部 PCM。HTTP 错误现在保留供应商 message/code/request_id，便于定位 400。片头/片尾信息胶囊文字改为水平和垂直居中。新闻场景字幕上移避开底栏；缺少 narration/cues 时，以 impact、summary、headline 作为字幕兜底。新增字幕实际画布可见性回归测试。
+
+## 0.7.0 节目库、字幕安全区与自适应口播
+- DSH 进入插件先展示节目库；新建节目/采集今日新闻进入编辑器，历史卡片从本机项目目录读取，按更新时间倒序，最多200条。浏览器 localStorage 仅保留未落盘草稿索引作为补充；服务器项目目录为数据源。
+- 历史卡片展示日期、首条新闻标题、新闻数量、配音/成片状态；点击恢复原项目。任务仍在插件进程执行，回到节目库不取消任务。
+- 字幕只依据独立 narration 或真实 TTS cues，不再将 headline、summary、impact 当字幕；过滤“我是字幕”等占位文案。字幕置于底部品牌线以上的安全区，半透明底、最多两行；片头片尾无新闻字幕。
+- 新闻字段明确分为 headline（画面标题）、summary（画面事实）、impact（画面观点）、narration（独立完整口播）。Agent 必须填真实内容，不允许占位；duration 可省略，由系统根据口播字数估算，TTS 后按实际 PCM 时长自动校准。手动编辑口播时更新预估时长并清除旧字幕时间轴。

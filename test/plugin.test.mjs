@@ -4,7 +4,7 @@ import {mkdtemp,rm,readFile,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {apply} from '../plugin.mjs';
-import {normalizeProject} from '../studio.mjs';
+import {normalizeProject,estimateSpeechDuration} from '../studio.mjs';
 test('DSH plugin loads, registers and writes agent project with local image',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'daily-news-plugin-'));const registered=new Map();let handler;
  try{
@@ -12,10 +12,15 @@ test('DSH plugin loads, registers and writes agent project with local image',asy
   assert.equal(registered.size,3);assert.equal(typeof handler,'function');
   const key='a'.repeat(64);const image='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/dU8AAAAASUVORK5CYII=';
   await writeFile(join(dir,'logo.png'),Buffer.from(image,'base64'));
-  const project={date:'2026-12-10',news:[{category:'模型',headline:'测试',summary:'摘要',impact:'观点',source:'测试来源',url:'https://example.com',duration:8,narration:'测试。',layout:'compare',assets:[{path:'logo.png',description:'官方截图',source:'https://example.com/logo'}],comparison:{label:'得分',unit:'分',rows:[{label:'A',value:20},{label:'B',value:30}]}}]};
+  const project={date:'2026-12-10',news:[{category:'模型',headline:'测试',summary:'摘要',impact:'观点',source:'测试来源',url:'https://example.com',narration:'测试。',layout:'compare',assets:[{path:'logo.png',description:'官方截图',source:'https://example.com/logo'}],comparison:{label:'得分',unit:'分',rows:[{label:'A',value:20},{label:'B',value:30}]}}]};
   const result=await registered.get('ai_daily_news_create').execute({project,studioKey:key},{agent:{}});assert.equal(result.studioFilled,true);
-  const saved=JSON.parse(await readFile(join(dir,result.project),'utf8'));assert.equal(saved.news[0].assets[0].image,'data:image/png;base64,'+image);assert.equal(saved.news[0].comparison.rows.length,2);
+  const saved=JSON.parse(await readFile(join(dir,result.project),'utf8'));assert.equal(saved.news[0].assets[0].image,'data:image/png;base64,'+image);assert.equal(saved.news[0].comparison.rows.length,2);assert.equal(saved.news[0].duration,6);
   const response=await handler(new Request('http://localhost/api/ai-daily-news.studio',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action:'read',key})}));const state=(await response.json()).state;assert.equal(state.project.news[0].assets[0].description,'官方截图');
  }finally{await rm(dir,{recursive:true,force:true});}
 });
 test('invalid comparison is discarded',()=>{const p=normalizeProject({date:'2026-12-10',news:[{comparison:{label:'x',unit:'分',rows:[{label:'A',value:-1},{label:'B',value:2}]}}]});assert.equal(p.news[0].comparison,null);});
+
+test('agent content layers are mandatory and placeholders are rejected',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'daily-news-validation-')),registered=new Map();
+ try{apply({tools:{register:t=>registered.set(t.name,t)},workingDirectory:{ensure:async()=>dir},inject:()=>{},effect:()=>{}},{studioRoot:join(dir,'state')});const base={date:'2026-12-11',news:[{category:'模型',headline:'真实画面标题',summary:'模型正式发布，支持多模态输入。',impact:'降低复杂任务的使用门槛。',narration:'这次发布值得关注的原因，是它将多模态能力与实际工作流结合起来。',source:'官方博客',url:'https://example.com/news'}]};const result=await registered.get('ai_daily_news_create').execute({project:base},{agent:{}});const saved=JSON.parse(await readFile(join(dir,result.project),'utf8'));assert.equal(saved.news[0].duration,estimateSpeechDuration(saved.news[0].narration));await assert.rejects(registered.get('ai_daily_news_create').execute({project:{...base,news:[{...base.news[0],summary:'这里填写新闻摘要'}]}},{agent:{}}),/不允许使用占位内容/);}finally{await rm(dir,{recursive:true,force:true});}
+});

@@ -26,10 +26,15 @@ test('offline MP4 is 1080P and true 60fps',async()=>{
 test('floating captions remain visible over the news scene, with narration fallback',async()=>{
  const browser=await launchBrowser();
  try{const page=await browser.newPage({viewport:{width:1920,height:1080}});await page.goto(pathToFileURL(fileURLToPath(new URL('../index.html',import.meta.url))).href);
- const info=await page.evaluate(async()=>window.newsStudio.load({date:'2026-12-11',brand:'0xAI',accent:'brand',format:'landscape',news:[{category:'测试',headline:'测试标题',summary:'测试摘要',impact:'测试口播字幕兜底文字',source:'测试来源',duration:8,narration:''}]}));
- assert.ok(info.captions.some(q=>q.text.includes('测试口播字幕兜底文字')));
+ const info=await page.evaluate(async()=>window.newsStudio.load({date:'2026-12-11',brand:'0xAI',accent:'brand',format:'landscape',news:[{category:'测试',headline:'测试标题',summary:'测试摘要',impact:'不能变成字幕的画面观点',source:'测试来源',duration:8,narration:'这是一句真正应该显示的独立口播字幕。'}]}));
+ assert.ok(info.captions.some(q=>q.text.includes('真正应该显示的独立口播字幕')));assert.ok(info.captions.every(q=>!q.text.includes('不能变成字幕的画面观点')));
  await page.evaluate(()=>window.newsStudio.renderAt(4.6));
- const count=await page.evaluate(()=>{const c=document.getElementById('screen'),g=c.getContext('2d'),d=g.getImageData(250,780,1420,150).data;let n=0;for(let i=0;i<d.length;i+=4)if(d[i]>205&&d[i+1]>205&&d[i+2]>205)n++;return n;});
+ const count=await page.evaluate(()=>{const c=document.getElementById('screen'),g=c.getContext('2d'),d=g.getImageData(250,780,1420,180).data;let n=0;for(let i=0;i<d.length;i+=4)if(d[i]>205&&d[i+1]>205&&d[i+2]>205)n++;return n;});
  assert.ok(count>100,'subtitle overlay should render visible white glyphs, found '+count);
  }finally{await browser.close();}
+});
+
+test('placeholder cues are suppressed and no visual-copy subtitle fallback is generated',async()=>{
+ const browser=await launchBrowser();
+ try{const page=await browser.newPage();await page.goto(pathToFileURL(fileURLToPath(new URL('../index.html',import.meta.url))).href);const info=await page.evaluate(async()=>window.newsStudio.load({date:'2026-12-11',news:[{headline:'标题',summary:'画面摘要',impact:'画面观点',duration:8,narration:'',cues:[{start:0,end:2,text:'我是字幕'}]}]}));assert.equal(info.captions.length,0);}finally{await browser.close();}
 });

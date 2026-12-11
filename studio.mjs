@@ -1,5 +1,5 @@
 import {publicationText} from './publish.mjs';
-import {mkdir,readFile,writeFile,rename,stat,rm} from 'node:fs/promises';
+import {mkdir,readFile,writeFile,rename,stat,rm,readdir} from 'node:fs/promises';
 import {createReadStream} from 'node:fs';
 import {Readable} from 'node:stream';
 import {join} from 'node:path';
@@ -9,6 +9,7 @@ import {randomUUID} from 'node:crypto';
 const keyPattern=/^[a-f0-9]{64}$/;
 const allowed=new Set(['project.json','narration.wav','daily-news.mp4','daily-news.srt','cover-landscape.png','cover-portrait.png','publish.md']);
 const text=(v,max)=>typeof v==='string'?Array.from(v.trim()).slice(0,max).join(''):'';
+export function estimateSpeechDuration(value){const s=String(value||'').trim();const han=(s.match(/\p{Script=Han}/gu)||[]).length;const latin=(s.match(/[A-Za-z0-9]+/g)||[]).reduce((n,w)=>n+Math.max(1,w.length*.55),0);const punctuation=(s.match(/[，。！？；、,.!?;:]/g)||[]).length;return Math.max(6,Math.min(60,Math.ceil((han+latin+punctuation*.2)/3.8+1.5)));}
 const fields={category:20,headline:64,summary:120,impact:65,source:55,url:1000,narration:600};
 function visualFields(n){
  const clean=(v,m)=>typeof v==='string'?Array.from(v.trim()).slice(0,m).join(''):'';
@@ -29,7 +30,7 @@ export function normalizeProject(raw,{publish=false}={}){
     if(!n||typeof n!=='object')throw Error('无效新闻');
     const a={};for(const [k,max] of Object.entries(fields))a[k]=text(n[k],max);
     a.headline=a.headline||'未填写标题';
-    a.duration=Math.max(6,Math.min(60,Math.round(Number(n.duration)||12)));
+    a.duration=Number.isFinite(Number(n.duration))&&Number(n.duration)>0?Math.max(6,Math.min(60,Math.round(Number(n.duration)))):estimateSpeechDuration(a.narration);
     a.cues=Array.isArray(n.cues)&&n.cues.length<=100?n.cues.filter(q=>q&&Number.isFinite(q.start)&&Number.isFinite(q.end)&&q.start>=0&&q.end>q.start&&q.end<=a.duration&&typeof q.text==='string'&&Array.from(q.text).length<=24).map(q=>({start:q.start,end:q.end,text:q.text})).sort((a,b)=>a.start-b.start):[];
     a.image=typeof n.image==='string'&&n.image.length<=14000000&&/^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(n.image)?n.image:'';
     Object.assign(a,visualFields(n));
@@ -45,6 +46,7 @@ export function createStudio({root=join(homedir(),'.0xai-daily-news','projects')
   const folder=key=>{if(!keyPattern.test(key||''))throw Error('无效项目标识');return join(root,key);};
   async function read(key){try{return JSON.parse(await readFile(join(folder(key),'state.json'),'utf8'));}catch(e){if(e.code==='ENOENT')return null;throw e;}}
   const statePath=key=>join(folder(key),'state.json');
+  async function listProjects(){let entries;try{entries=await readdir(root,{withFileTypes:true});}catch(e){if(e.code==='ENOENT')return [];throw e;}const rows=[];for(const entry of entries){if(!entry.isDirectory()||!keyPattern.test(entry.name))continue;try{const state=await read(entry.name);if(!state?.project)continue;const p=state.project;rows.push({key:entry.name,date:p.date,title:p.news?.[0]?.headline||'每日 AI 新闻',newsCount:p.news?.length||0,updated:state.updated||'',hasAudio:Boolean(state.voice),hasVideo:Boolean(state.video),job:publicJob(jobs.get(entry.name))});}catch{}}return rows.sort((a,b)=>String(b.updated).localeCompare(String(a.updated))).slice(0,200);}
   async function save(key,raw,{expected,agent=false}={}){
     const dir=folder(key);if(locks.has(key)||jobs.get(key)?.status==='running')throw Error('该项目正在处理，请稍后');
     locks.add(key);
@@ -118,6 +120,7 @@ export function createStudio({root=join(homedir(),'.0xai-daily-news','projects')
       if(request.method!=='POST'||!request.headers.get('content-type')?.startsWith('application/json'))return json({error:'仅支持JSON POST'},405);
       const raw=await request.text();if(raw.length>100*1024*1024)throw Error('请求超过100MB');
       const b=JSON.parse(raw);
+      if(b.action==='list')return json({projects:await listProjects()});
       if(b.action==='qwenPreview'){
         if(b.allowNetwork!==true||!['qwen','qwen-pay'].includes(b.provider))throw Error('请明确同意所选千问模式的在线语音合成');
         const {qwenSpeech,QWEN_VOICE}=await import('./qwen-tts.mjs');

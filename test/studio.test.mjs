@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {createStudio} from '../studio.mjs';
+import {createStudio,estimateSpeechDuration} from '../studio.mjs';
 test('project capability, revision conflict, voice/render lifecycle',async()=>{
   const root=await mkdtemp(join(tmpdir(),'studio-'));
   let lastAudio;
@@ -42,3 +42,10 @@ test('full job preserves generated voice when MP4 render fails',async()=>{
     assert.equal(s.job.status,'failed');assert.equal(s.state.revision,2);assert.equal(s.state.hasAudio,true);assert.equal(s.state.hasVideo,false);assert.equal(await (await req('download',{name:'narration.wav'})).text(),'voice');
   }finally{studio.close();await rm(root,{recursive:true,force:true});}
 });
+
+test('project library lists saved projects newest first without exposing project contents',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'studio-library-')),studio=createStudio({root}),a='d'.repeat(64),b='e'.repeat(64);
+ const req=()=>studio.handle(new Request('http://localhost/api/ai-daily-news.studio',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action:'list'})}));
+ try{const p={date:'2026-12-10',news:[{headline:'历史节目A',summary:'事实',impact:'观点',narration:'这是一段口播内容。',source:'来源',url:'https://example.com',duration:8}]};await studio.saveAgent(a,p);await new Promise(r=>setTimeout(r,5));await studio.saveAgent(b,{...p,date:'2026-12-11',news:[{...p.news[0],headline:'历史节目B'}]});const response=await req(),body=await response.json();assert.equal(response.status,200);assert.deepEqual(body.projects.map(x=>x.key),[b,a]);assert.equal(body.projects[0].title,'历史节目B');assert.equal(body.projects[0].newsCount,1);assert.equal('project' in body.projects[0],false);}finally{studio.close();await rm(root,{recursive:true,force:true});}
+});
+test('speech duration is estimated from narration length and clamped',()=>{assert.equal(estimateSpeechDuration('短消息。'),6);assert.ok(estimateSpeechDuration('这是一个较长的人工智能模型发布消息，包含核心能力、开放范围、发布时间和实际应用影响。')>estimateSpeechDuration('模型发布。'));assert.equal(estimateSpeechDuration('人工智能'.repeat(500)),60);});
