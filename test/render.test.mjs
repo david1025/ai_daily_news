@@ -60,3 +60,23 @@ test('news scene uses consistent safe margins and a calmer cross-dissolve',async
   assert.ok(portrait.layout.sourceY<portrait.layout.footerLineY-100,'portrait source should stay clear of the footer');
  }finally{await browser.close();}
 });
+
+test('dense bilingual news uses measured non-overlapping content and caption zones in both formats',async()=>{
+ const browser=await launchBrowser();
+ try{
+  const page=await browser.newPage({viewport:{width:1920,height:1080}});
+  await page.goto(pathToFileURL(fileURLToPath(new URL('../index.html',import.meta.url))).href);
+  const n={category:'市场与算力',headline:'AI 交易降温：纳指跌 3%，英伟达回吐涨幅，更多重要市场动态',summary:'12 月 10 日美股收盘，纳指跌 3.03%，费城半导体指数跌 4.69%，英伟达跌超 5%，逼近年内低点；Nscale 暂停与 Anthropic 相关的 450 亿美元数据中心，被视为抛售导火索之一。',impact:'算力扩张的融资链条，正成为 AI 股价最直接的杀跌理由。'+ '持续关注市场变化。'.repeat(4),source:'CNBC 美股收盘报道（2026-12-11 10:21 北京时间更新）· 财联社早报',narration:'今天 Anthropic 和 DeepSeek API 有新的动态，以下是重要的市场消息。',duration:12,comparison:{label:'12 月 10 日收盘跌幅',unit:'%',rows:[{label:'纳斯达克',value:3.03},{label:'费城半导体',value:4.69},{label:'英伟达',value:5},{label:'其他示例',value:1}]}};
+  for(const format of ['landscape','portrait']){
+   const info=await page.evaluate(p=>window.newsStudio.load(p),{format,date:'2026-12-11',news:[n]});
+   const l=info.layout;assert.ok(l.summaryBottom+17<=l.dividerY);assert.ok(l.dividerY+17<=l.impactY);
+   assert.ok(l.impactBottom<=l.contentBottom+.01);assert.ok(l.sourceBottom<=l.contentBottom+.01);
+   assert.ok(l.contentBottom+25<=l.captionTop);assert.equal(l.footerLineY-l.captionBottom,18);
+   assert.ok(l.titleBottom<l.summaryY);assert.ok(l.impact.lines.length>0);assert.ok(l.summary.lines.length>0);
+   assert.ok(l.summary.lines.some(x=>x.includes('Anthropic'))||l.summary.truncated);
+   if(format==='portrait')assert.ok(l.sourceBottom<l.summaryY);
+   assert.ok(info.captions.some(q=>q.text.includes('Anthropic')));
+   await page.evaluate(()=>window.newsStudio.renderAt(5));
+  }
+ }finally{await browser.close();}
+});
