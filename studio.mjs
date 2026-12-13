@@ -5,6 +5,7 @@ import {Readable} from 'node:stream';
 import {join} from 'node:path';
 import {homedir} from 'node:os';
 import {randomUUID} from 'node:crypto';
+import {isDeepStrictEqual} from 'node:util';
 
 const keyPattern=/^[a-f0-9]{64}$/;
 const allowed=new Set(['project.json','narration.wav','daily-news.mp4','daily-news.srt','cover-landscape.png','cover-portrait.png','publish.md']);
@@ -22,7 +23,12 @@ function visualFields(n){
 function audioSettings(raw){
  const q=raw?.sound||{},m=q.music;
  const music=typeof m==='string'&&m.length<=17000000&&/^data:audio\/(?:mpeg|wav|mp4|aac|ogg|webm|flac);base64,[A-Za-z0-9+/=]+$/.test(m)?m:'';
- return {effects:q.effects===true,music,volume:typeof q.volume==='number'&&Number.isFinite(q.volume)?Math.max(0,Math.min(.35,q.volume)):.12,musicName:music&&typeof q.musicName==='string'?Array.from(q.musicName).slice(0,100).join(''):''};
+ return {effects:q.effects!==false,musicEnabled:q.musicEnabled!==false,preset:['morning','calm','pulse'].includes(q.preset)?q.preset:'morning',music,volume:typeof q.volume==='number'&&Number.isFinite(q.volume)?Math.max(0,Math.min(.35,q.volume)):.28,musicName:music&&typeof q.musicName==='string'?Array.from(q.musicName).slice(0,100).join(''):''};
+}
+function sameProgram(a,b){
+ const {sound:_oldSound,...oldProgram}=a;
+ const {sound:_newSound,...newProgram}=b;
+ return isDeepStrictEqual(oldProgram,newProgram);
 }
 export function normalizeProject(raw,{publish=false}={}){
   if(!raw||!Array.isArray(raw.news)||raw.news.length<1||raw.news.length>20||!/^\d{4}-\d{2}-\d{2}$/.test(raw.date||''))throw Error('需要有效日期与1–20条新闻');
@@ -55,8 +61,11 @@ export function createStudio({root=join(homedir(),'.0xai-daily-news','projects')
       if(agent&&old)throw Error('项目已经存在，Agent 不可覆盖');
       if(!agent&&expected!==(old?.revision??0))throw Error('项目已更新，请先刷新');
       const project=normalizeProject(raw,{publish:agent});
-      if(old&&JSON.stringify(old.project)===JSON.stringify(project))return old;
-      const state={revision:(old?.revision??0)+1,project,voice:null,video:null,updated:new Date().toISOString()};
+      if(old&&isDeepStrictEqual(old.project,project))return old;
+      // The WAV is pre-mix narration. Only background music and transition
+      // settings can change without invalidating the narration/timeline.
+      const voice=old?.voice&&sameProgram(old.project,project)?old.voice:null;
+      const state={revision:(old?.revision??0)+1,project,voice,video:null,updated:new Date().toISOString()};
       await mkdir(dir,{recursive:true,mode:0o700});await atomic(statePath(key),state);return state;
     }finally{locks.delete(key);}
   }

@@ -4,6 +4,57 @@ import {mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createStudio,estimateSpeechDuration} from '../studio.mjs';
+import {audioArgs,builtInMusicWav} from '../sound.mjs';
+import {readFile} from 'node:fs/promises';
+
+test('sound-only saves preserve narration and captions, and the renderer receives saved mix settings',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'studio-sound-'));
+ const key='1'.repeat(64),cue={start:.85,end:2.15,text:'测试口播。'};
+ let synthesized=0;const mixes=[];
+ const studio=createStudio({root,voice:async(p,{folder})=>{
+   synthesized++;await writeFile(join(folder,'narration.wav'),'original voice');
+   return {project:{...p,news:[{...p.news[0],duration:10,cues:[cue]}]}};
+ },render:async({project,output,audio})=>{
+   assert.equal(await readFile(audio,'utf8'),'original voice');
+   assert.equal(project.news[0].duration,10);assert.deepEqual(project.news[0].cues,[cue]);
+   const folder=join(output,'..');
+   const mix=await audioArgs({project,info:{scenes:[]},duration:17,voice:audio,folder});
+   if(mix.tracks.includes('music'))assert.ok((await readFile(join(folder,'music-0xai-original.wav'))).equals(builtInMusicWav('calm')));
+   mixes.push(mix);await writeFile(output,'video');
+ }});
+ const req=(action,body={})=>studio.handle(new Request('http://localhost/api/ai-daily-news.studio',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action,key,...body})}));
+ const read=async()=>await (await req('read')).json();
+ async function finish(kind,revision){
+   assert.equal((await req('start',{kind,revision,provider:'macos'})).status,200);
+   for(let i=0;i<100;i++){
+     const r=await read();
+     if(r.job.status!=='running'){assert.equal(r.job.status,'succeeded',r.job.error);return r.state;}
+     await new Promise(r=>setTimeout(r,10));
+   }
+   assert.fail('job did not finish');
+ }
+ async function saveSound(state,sound){
+   const response=await req('save',{revision:state.revision,project:{...state.project,sound}});
+   assert.equal(response.status,200);return (await response.json()).state;
+ }
+ try{
+   await studio.saveAgent(key,{date:'2026-12-13',news:[{headline:'测试新闻',source:'示例来源',url:'https://example.com/news',narration:cue.text}]});
+   const initial=(await read()).state;
+   assert.deepEqual(initial.project.sound,{effects:true,musicEnabled:true,preset:'morning',music:'',volume:.28,musicName:''});
+   let s=await finish('voice',initial.revision);
+   s=await saveSound(s,{musicEnabled:true,effects:false,preset:'calm',volume:.08});
+   assert.equal(s.hasAudio,true);assert.equal((await read()).state.project.sound.preset,'calm');
+   s=await finish('render',s.revision);
+   assert.equal(s.hasVideo,true);
+   assert.deepEqual(mixes[0].tracks,['voice','music']);assert.match(mixes[0].map.join(' '),/volume=0\.08/);
+   s=await saveSound(s,{musicEnabled:false,effects:false,preset:'pulse',volume:0});
+   assert.equal(s.hasAudio,true);assert.equal(s.hasVideo,false);
+   assert.equal((await read()).state.project.sound.musicEnabled,false);
+   s=await finish('render',s.revision);assert.deepEqual(mixes[1].tracks,['voice']);assert.equal(synthesized,1);
+   const edited=await req('save',{revision:s.revision,project:{...s.project,news:[{...s.project.news[0],narration:'真正修改了口播。',cues:[]}]}});
+   assert.equal(edited.status,200);assert.equal((await edited.json()).state.hasAudio,false);
+ }finally{studio.close();await rm(root,{recursive:true,force:true});}
+});
 test('project capability, revision conflict, voice/render lifecycle',async()=>{
   const root=await mkdtemp(join(tmpdir(),'studio-'));
   let lastAudio;

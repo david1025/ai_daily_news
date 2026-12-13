@@ -80,9 +80,10 @@ export async function audioArgs({project,info,duration,voice,folder,silent=false
    filters.push('['+t.index+':a:0]'+fmt+',apad,atrim=duration='+duration+'[v]');
    filters.push(hasMusic?'[v]asplit=2[voice][side]':'[v]anull[voice]');outputs.push('[voice]');
   }else if(t.kind==='music'){
-   const vol=typeof sound.volume==='number'&&Number.isFinite(sound.volume)?Math.max(0,Math.min(.35,sound.volume)):.18;
+   const vol=typeof sound.volume==='number'&&Number.isFinite(sound.volume)?Math.max(0,Math.min(.35,sound.volume)):.28;
    filters.push('['+t.index+':a:0]'+fmt+',volume='+vol+',atrim=duration='+duration+',afade=t=in:st=0:d=0.9,afade=t=out:st='+Math.max(0,duration-1.8)+':d=1.8[musicbase]');
-   filters.push(hasVoice?'[musicbase][side]sidechaincompress=threshold=0.035:ratio=10:attack=15:release=420[music]':'[musicbase]anull[music]');outputs.push('[music]');
+   // Let the bed return between sentences while keeping the voice in front.
+   filters.push(hasVoice?'[musicbase][side]sidechaincompress=threshold=0.05:ratio=6:attack=15:release=300[music]':'[musicbase]anull[music]');outputs.push('[music]');
   }else{filters.push('['+t.index+':a:0]'+fmt+',apad,atrim=duration='+duration+'[effects]');outputs.push('[effects]');}
  }
  filters.push(outputs.join('')+'amix=inputs='+outputs.length+':duration=longest:normalize=0,alimiter=limit=0.95,atrim=duration='+duration+'[mixed]');

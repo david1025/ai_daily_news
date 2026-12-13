@@ -23,10 +23,10 @@ test('default export gets built-in music and intro/transition effects; voice duc
  try{
   const result=await audioArgs({project:{},info:{scenes:[{start:0},{start:3.5},{start:9}]},duration:12,voice:undefined,folder});
   assert.equal(result.hasAudio,true);assert.deepEqual(result.tracks,['music','effects']);
-  assert.ok(result.inputs.includes('-stream_loop'));assert.match(result.map.join(' '),/afade=t=in/);assert.match(result.map.join(' '),/afade=t=out/);
+  assert.ok(result.inputs.includes('-stream_loop'));assert.match(result.map.join(' '),/volume=0\.28/);assert.match(result.map.join(' '),/afade=t=in/);assert.match(result.map.join(' '),/afade=t=out/);
   const voice=join(folder,'voice.wav');await (await import('node:fs/promises')).writeFile(voice,effectsWav({scenes:[{start:0}]},12));
   const mixed=await audioArgs({project:{sound:{musicEnabled:true,effects:false,preset:'calm'}},info:{scenes:[]},duration:12,voice,folder});
-  assert.equal(mixed.hasAudio,true);assert.deepEqual(mixed.tracks,['voice','music']);assert.match(mixed.map.join(' '),/sidechaincompress/);assert.match(mixed.map.join(' '),/ratio=10/);
+  assert.equal(mixed.hasAudio,true);assert.deepEqual(mixed.tracks,['voice','music']);assert.match(mixed.map.join(' '),/sidechaincompress=threshold=0\.05:ratio=6:attack=15:release=300/);
   const disabled=await audioArgs({project:{sound:{musicEnabled:false,effects:false}},info:{},duration:12,folder});
   assert.equal(disabled.hasAudio,false);
  }finally{await rm(folder,{recursive:true,force:true});}

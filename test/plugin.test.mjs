@@ -21,7 +21,21 @@ test('DSH plugin loads, registers and writes agent project with local image',asy
 });
 test('invalid comparison is discarded',()=>{const p=normalizeProject({date:'2026-12-10',news:[{comparison:{label:'x',unit:'分',rows:[{label:'A',value:-1},{label:'B',value:2}]}}]});assert.equal(p.news[0].comparison,null);});
 
-test('agent content layers are mandatory and placeholders are rejected',async()=>{
- const dir=await mkdtemp(join(tmpdir(),'daily-news-validation-')),registered=new Map();const credentials={resolve:async()=>undefined,describe:async()=>({configured:false,writable:true}),set:async()=>{},unset:async()=>{}};
- try{apply({credentials,tools:{register:t=>registered.set(t.name,t)},workingDirectory:{ensure:async()=>dir},inject:()=>{},effect:()=>{}},{studioRoot:join(dir,'state')});const base={date:'2026-12-11',news:[{category:'模型',headline:'真实画面标题',summary:'模型正式发布，支持多模态输入。',impact:'降低复杂任务的使用门槛。',narration:'这次发布值得关注的原因，是它将多模态能力与实际工作流结合起来。',source:'官方博客',url:'https://example.com/news'}]};const result=await registered.get('ai_daily_news_create').execute({project:base},{agent:{}});const saved=JSON.parse(await readFile(join(dir,result.project),'utf8'));assert.equal(saved.news[0].duration,estimateSpeechDuration(saved.news[0].narration));await assert.rejects(registered.get('ai_daily_news_create').execute({project:{...base,news:[{...base.news[0],summary:'这里填写新闻摘要'}]}},{agent:{}}),/不允许使用占位内容/);}finally{await rm(dir,{recursive:true,force:true});}
+test('agent requires factual copy and narration but allows news without an impact card',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'daily-news-validation-')),registered=new Map();
+ const credentials={resolve:async()=>undefined,describe:async()=>({configured:false,writable:true}),set:async()=>{},unset:async()=>{}};
+ try{
+  apply({credentials,tools:{register:t=>registered.set(t.name,t)},workingDirectory:{ensure:async()=>dir},inject:()=>{},effect:()=>{}},{studioRoot:join(dir,'state')});
+  const item={category:'模型',headline:'真实画面标题',summary:'模型正式发布，支持多模态输入。',narration:'来看这次发布和此前的版本有什么变化。',source:'官方博客',url:'https://example.com/news'};
+  const tool=registered.get('ai_daily_news_create');
+  assert.ok(!tool.parameters.properties.project.properties.news.items.required.includes('impact'));
+  const run=entry=>tool.execute({project:{date:'2026-12-11',news:[entry]}},{agent:{}});
+  for(const [entry,expected] of [[item,''],[{...item,impact:''},''],[{...item,impact:'已有集成需要更新接口。'},'已有集成需要更新接口。']]){
+   const result=await run(entry),saved=JSON.parse(await readFile(join(dir,result.project),'utf8'));
+   assert.equal(saved.news[0].duration,estimateSpeechDuration(saved.news[0].narration));
+   assert.equal(saved.news[0].impact,expected);
+  }
+  await assert.rejects(run({...item,summary:'这里填写新闻摘要'}),/不允许使用占位内容/);
+  await assert.rejects(run({...item,impact:'待补充影响'}),/不允许使用占位内容/);
+ }finally{await rm(dir,{recursive:true,force:true});}
 });
