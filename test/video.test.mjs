@@ -22,5 +22,14 @@ test('embedded official clip changes actual canvas pixels during offline render'
   const red=await sample(4.2),blue=await sample(5.2);
   assert.ok(red[0]>red[2]+80,'red frame '+red);
   assert.ok(blue[2]>blue[0]+80,'blue frame '+blue);
+  await page.evaluate(p=>window.newsStudio.load({...p,format:'portrait'}),prepared);
+  const portrait=async t=>page.evaluate(async t=>{
+   await window.newsStudio.renderAtAsync(t);
+   return [...document.querySelector('canvas').getContext('2d').getImageData(540,900,1,1).data];
+  },t);
+  const before=await portrait(5.5),portraitRed=await portrait(7.05),portraitBlue=await portrait(7.75);
+  assert.ok(before[0]<100,'clip must not appear during the headline shot');
+  assert.ok(portraitRed[0]>portraitRed[2]+80,'portrait cut starts playback from the source in point');
+  assert.ok(portraitBlue[2]>portraitBlue[0]+80,'portrait offline video advances using the same shot clock');
  }finally{if(browser)await browser.close();await rm(folder,{recursive:true,force:true});}
 });

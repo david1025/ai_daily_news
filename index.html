@@ -146,7 +146,21 @@ function targetVideoTime(a,v,local){const max=Math.max(0,(Number.isFinite(v.dura
 async function seekVideo(a,local){const v=videoFor(a.video);await videoReady(v);const at=targetVideoTime(a,v,local);if(Math.abs(v.currentTime-at)<.001&&!v.seeking)return;await new Promise((resolve,reject)=>{const timer=setTimeout(()=>finish(Error("视频定位超时")),15000);const done=()=>finish(),failed=()=>finish(Error("视频定位失败"));function finish(e){clearTimeout(timer);v.removeEventListener("seeked",done);v.removeEventListener("error",failed);e?reject(e):resolve();}v.addEventListener("seeked",done,{once:true});v.addEventListener("error",failed,{once:true});v.currentTime=at;});}
 function clearVideos(){for(const v of videoCache.values()){v.pause();v.removeAttribute("src");v.load();}videoCache.clear();}
 function mediaAt(n,local,duration){const assets=newsAssets(n),span=duration/Math.max(1,assets.length),pos=Math.min(assets.length-1,Math.floor(local/span));return {assets,span,pos,offset:local-pos*span};}
-async function prepareVideoFrame(now){const list=schedule();let i=list.findIndex(s=>now<s.end);if(i<0)i=list.length-1;const chosen=[list[i]];if(i>0&&now-list[i].start<.48)chosen.push(list[i-1]);const work=new Map();for(const s of chosen){if(s.kind!=="news")continue;const n=project.news[s.index],local=clamp(now-s.start,0,s.duration),{assets,span,pos,offset}=mediaAt(n,local,s.duration);if(assets[pos]?.video)work.set(assets[pos].video,[assets[pos],offset]);if(pos>0&&offset<.35&&assets[pos-1]?.video&&!work.has(assets[pos-1].video))work.set(assets[pos-1].video,[assets[pos-1],span]);}await Promise.all([...work.values()].map(([a,t])=>seekVideo(a,t)));}
+function prepareVideoShot(s,now,work){
+ if(s.kind!=="news")return;
+ const n=project.news[s.index],local=clamp(now-s.start,0,s.duration),portrait=project.format==="portrait";
+ const cut=portrait?portraitMediaCut(n,s.duration):null;
+ if(portrait&&(!cut||!inPortraitMedia(cut,local)))return;
+ const {assets,span,pos,offset}=mediaAt(n,cut?local-cut.start:local,cut?cut.end-cut.start:s.duration);
+ if(assets[pos]?.video&&!work.has(assets[pos].video))work.set(assets[pos].video,[assets[pos],offset]);
+ if(!portrait&&pos>0&&offset<.35&&assets[pos-1]?.video&&!work.has(assets[pos-1].video))work.set(assets[pos-1].video,[assets[pos-1],span]);
+}
+async function prepareVideoFrame(now){
+ const {scene:s,previous,local}=sceneAt(now),work=new Map();
+ prepareVideoShot(s,now,work);
+ if(previous&&local<(project.format==="portrait"?PORTRAIT_OUT:.48))prepareVideoShot(previous,now,work);
+ await Promise.all([...work.values()].map(([a,t])=>seekVideo(a,t)));
+}
 function drawAsset(asset,n,x,y,w,h,local){if(!asset.video){media({image:asset.image,category:n.category},x,y,w,h,local);return;}const v=videoFor(asset.video);rr(x,y,w,h,24,"#111111","#383838");if(!offlineFrame&&v.readyState>=2&&!v.seeking){const at=targetVideoTime(asset,v,local);if(Math.abs(v.currentTime-at)>.10)v.currentTime=at;}if(v.readyState>=2&&v.videoWidth){const scale=Math.min((w-24)/v.videoWidth,(h-24)/v.videoHeight),iw=v.videoWidth*scale,ih=v.videoHeight*scale;ctx.drawImage(v,x+(w-iw)/2,y+(h-ih)/2,iw,ih);}else{text("视频载入中",x+w/2,y+h/2-20,28,"#a8a8a0",700,"center");}}
 async function prepareImages(){await Promise.all(project.news.flatMap(n=>newsAssets(n).map(async a=>{try{if(a.video){try{await videoReady(videoFor(a.video));}catch(e){if(window.parent===window&&location.protocol==="file:")throw e;status("当前浏览器无法预览某个视频；MP4 导出会进行转码。");}}else await imageFor(a.image).decode();}catch{throw Error("素材无法解码："+n.headline);}})));}
 function size(){const p=project.format==="portrait";const w=p?1080:1920,h=p?1920:1080;if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}$("resolution").textContent=w+" × "+h+" / 60 fps";}
@@ -277,6 +291,7 @@ function newsLayout(n=project.news[0]||{}){
  const base={format:p?"portrait":"landscape",margin:m,headerLineY,categoryY,categoryGap:categoryY-headerLineY,titleY,footerLineY,captionTop:z.top,captionBottom:z.bottom,contentBottom:z.contentBottom};
  const mode=sceneMode(n);
  if(mode==="brief")return briefLayout(n,base);
+ if(mode==="media"&&p)return {...briefLayout(n,base),mode:"media"};
  const cardWidth=p?w-2*m:680,cardX=p?m:w-m-cardWidth,cw=p?w-2*m:cardX-m-50;
  const title=readingBlock(n.headline,cw,p?64:62,p?42:36,3,1.10,800,p?205:136);
  const cardY=p?titleY+title.height+26:titleY+10,cardHeight=p?490:370,cardBottom=cardY+cardHeight,sourceY=cardBottom+28;
@@ -289,6 +304,76 @@ function newsLayout(n=project.news[0]||{}){
  return {...base,mode,title,titleBottom:titleY+title.height,contentWidth:cw,cardX,cardY,cardWidth,cardHeight,cardBottom,sourceY,source,sourceBottom:sourceY+source.height,sourceGap:sourceY-cardBottom,rightMargin:w-cardX-cardWidth,summaryY,summaryTextY,summary,summaryBottom,dividerY,impactY,impactTextY,impact,impactBottom:impactTextY+impact.height};
 }
 const TRANSITION_SECONDS=.82;
+const PORTRAIT_OUT=.36,PORTRAIT_IN=.40,PORTRAIT_SHOT_FADE=.38;
+// These are visual cuts within a story, not new timeline scenes. Audio and cues stay in sync.
+function portraitMediaCut(n,duration){
+ if(sceneMode(n)!=="media")return null;
+ const assets=newsAssets(n),start=clamp(duration*.27,2.9,5.6);
+ const maxMedia=clamp(assets.length*(assets.some(x=>x.video)?10:6.5),6.5,17);
+ const end=duration>=13?Math.min(duration-3,duration*.78,start+maxMedia):duration;
+ return {start,end,tail:end<duration};
+}
+function inPortraitMedia(cut,local){return local>=cut.start&&(cut.tail?local<cut.end:local<=cut.end);}
+function portraitMedia(n,cut,local){
+ const {assets,pos,offset,span}=mediaAt(n,local-cut.start,cut.end-cut.start),asset=assets[pos];
+ const w=canvas.width,h=canvas.height,z=captionZone(),accent=colors[project.accent],side=50,top=216;
+ const bottom=z.contentBottom-170,boxW=w-2*side,boxH=bottom-top;
+ const fade=Math.min(PORTRAIT_SHOT_FADE,span*.24),alphaIn=ease(offset/fade);
+ const alphaOut=pos<assets.length-1||cut.tail?ease((span-offset)/fade):1;
+ ctx.globalAlpha*=Math.min(alphaIn,alphaOut);
+ const ratio=Math.max(0,Math.min(1,offset/span));
+ const v=asset.video?videoFor(asset.video):null,img=v||imageFor(asset.image);
+ if(v&&!offlineFrame&&v.readyState>=2&&!v.seeking){
+  const at=targetVideoTime(asset,v,offset);
+  if(Math.abs(v.currentTime-at)>.10)v.currentTime=at;
+ }
+ const iw=v?.videoWidth||img?.naturalWidth||0,ih=v?.videoHeight||img?.naturalHeight||0;
+ if(iw&&ih&&(!v||v.readyState>=2)){
+  // Fit the entire original (especially wide screen captures), with a subtle image-only push.
+  const scale=Math.min(boxW/iw,boxH/ih)*(v?1:.965+.035*ease(ratio));
+  const dw=iw*scale,dh=ih*scale,x=(w-dw)/2,y=top+(boxH-dh)/2;
+  ctx.save();ctx.shadowColor="rgba(0,0,0,.40)";ctx.shadowBlur=30;
+  ctx.drawImage(img,x,y,dw,dh);ctx.restore();
+ }else{
+  text(v?"视频载入中":"图像载入中",w/2,top+boxH/2-18,30,"#b8b8ae",600,"center");
+ }
+ const desc=asset.description||(assets.length>1?(pos+1)+" / "+assets.length:"");
+ if(desc){
+  line(side,bottom+32,side+54,bottom+32,accent,4);
+  const label=measureBlock(desc,boxW,31,22,2,1.19,600,70);
+  paintBlock(label,side,bottom+48,"#e0e0da");
+ }
+ let attribution=asset.source||n.source;
+ if(/^https?:\/\//i.test(attribution)){
+  // Keep the full URL in the project, but use a readable credit on a phone.
+  try{attribution=n.source&&!/^https?:\/\//i.test(n.source)?n.source:new URL(attribution).hostname;}catch{}
+ }
+ if(attribution)block("来源："+attribution,side,z.contentBottom-33,boxW,24,18,1,1.16,"#adafa6",500);
+}
+function portraitTitleCard(kind,local){
+ const intro=kind==="intro",w=canvas.width,h=canvas.height,a=colors[project.accent],cx=w/2;
+ const reveal=(at,span,draw)=>{
+  const p=ease((local-at)/span);if(!p)return;
+  ctx.save();ctx.globalAlpha*=p;ctx.translate(0,(1-p)*13);draw();ctx.restore();
+ };
+ const ms=/^\d{4}-(\d\d)-(\d\d)$/.exec(project.date);
+ const date=ms?Number(ms[1])+" 月 "+Number(ms[2])+" 日 · 北京时间":project.date;
+ reveal(.08,.48,()=>centerText(intro?date:"0xAI  /  DAILY BRIEF",cx,h*.270,34,"#c7cbc0",650));
+ const logoW=460;
+ if(project.brand.trim().toLowerCase()==="0xai"){
+  if(intro)typedLogo(cx-logoW/2,h*.374,logoW,local+.10);
+  else reveal(.22,.55,()=>brandLogo(cx-logoW/2,h*.374,logoW));
+ }else{
+  reveal(.18,.52,()=>{let px=100;while(px>36){ctx.font="800 "+px+"px "+fontStack;if(ctx.measureText(project.brand).width<=w-156)break;px-=2;}centerText(project.brand,cx,h*.440,px,a,800);});
+ }
+ reveal(intro?.56:.54,.48,()=>centerText(intro?"每日 AI 新闻":"今日新闻速览结束",cx,h*.560,intro?96:70,"#f5f5f1",800));
+ reveal(intro?.75:.76,.52,()=>centerText(intro?"AI DAILY BRIEF":"下期见",cx,h*.621,intro?30:34,a,750));
+ reveal(.85,.48,()=>{
+  const yy=h*.660,half=145;line(cx-half,yy,cx+half,yy,"#60634b",2);
+  const signal=ease((local-.85)/1.85);
+  if(signal>0)line(cx-half,yy,cx-half+2*half*signal,yy,a,3);
+ });
+}
 function introAtmosphere(local){
  const w=canvas.width,h=canvas.height,p=project.format==="portrait",cx=w/2,cy=h*(p?.34:.34),a=colors[project.accent],phase=local*.72;
  ctx.save();
@@ -313,6 +398,7 @@ function transitionSweep(progress){
  ctx.save();ctx.globalAlpha=Math.sin(Math.PI*clamp(progress,0,1))*.45;ctx.fillStyle=g;ctx.fillRect(x-100,0,200,h);ctx.restore();
 }
 function scene(s,now,alpha,shiftX=0){if(alpha<=0)return;const w=canvas.width,h=canvas.height,p=project.format==="portrait",a=colors[project.accent],local=clamp(now-s.start,0,s.duration),reveal=ease(local/.86);ctx.save();ctx.globalAlpha=alpha;ctx.translate(shiftX,(1-reveal)*18);if(s.kind==="intro"||s.kind==="outro"){
+ if(p){portraitTitleCard(s.kind,local);ctx.restore();return;}
  const intro=s.kind==="intro";intro&&introAtmosphere(local);
  const yy=p?570:360,lw=p?330:240;
  if(project.brand.trim().toLowerCase()==="0xai"){if(intro)typedLogo((w-lw)/2,yy-(p?190:140),lw,local);else brandLogo((w-lw)/2,yy-(p?190:140),lw);}
@@ -327,11 +413,17 @@ function scene(s,now,alpha,shiftX=0){if(alpha<=0)return;const w=canvas.width,h=c
  const badgeProgress=intro?reveal(2.08,.38):reveal(1.02,.42),bw=p?600:540,badgeY=yy+(p?216:258);
  if(badgeProgress>0){ctx.save();ctx.globalAlpha*=badgeProgress;ctx.translate(0,(1-badgeProgress)*12);rr(w/2-bw/2,badgeY,bw,p?72:68,p?36:34,"#222318",a);centerText(intro?project.news.length+" 条新闻  /  "+project.date:"THANKS FOR WATCHING",w/2,badgeY+(p?36:34),p?25:27,a,700);ctx.restore();}
  }else{const n=project.news[s.index],num=String(s.index+1).padStart(2,"0"),count=String(project.news.length).padStart(2,"0"),layout=newsLayout(n),x=layout.margin,y=layout.categoryY,cw=layout.contentWidth;
+ const cut=p?portraitMediaCut(n,s.duration):null;
+ if(cut&&inPortraitMedia(cut,local)){portraitMedia(n,cut,local);ctx.restore();return;}
+ if(cut){
+  const textAlpha=local<cut.start?ease((cut.start-local)/PORTRAIT_SHOT_FADE):ease((local-cut.end)/PORTRAIT_SHOT_FADE);
+  ctx.globalAlpha*=textAlpha;
+ }
  const tag=num+" / "+count+(n.category?"   ·   "+n.category:"");
  ctx.font="700 27px "+fontStack;
  rr(x,y,ctx.measureText(tag).width+36,54,10,"#23241b");text(tag,x+18,y+11,27,a,700);
  paintBlock(layout.title,x,layout.titleY,"#f5f5f1");
- if(layout.mode==="brief"){paintBrief(layout,local);ctx.restore();return;}
+ if(layout.mode==="brief"||cut){paintBrief(layout,local);ctx.restore();return;}
  visualPanel(n,layout.cardX,layout.cardY,layout.cardWidth,layout.cardHeight,local,s.duration);
  if(n.source)paintBlock(layout.source,layout.cardX,layout.sourceY,"#a8a8a0");
  if(n.summary){
@@ -344,7 +436,50 @@ function scene(s,now,alpha,shiftX=0){if(alpha<=0)return;const w=canvas.width,h=c
   paintBlock(layout.impact,x,layout.impactTextY,"#e0e0da");
  }
  }ctx.restore();}
-function render(now){size();now=clamp(Number(now)||0,0,total());backdrop(now);const list=schedule();let i=list.findIndex(s=>now<s.end);if(i<0)i=list.length-1;const s=list[i],local=now-s.start;if(i>0&&local<TRANSITION_SECONDS){const q=ease(local/TRANSITION_SECONDS);scene(list[i-1],now,1-q,-18*q);scene(s,now,q,18*(1-q));transitionSweep(local/TRANSITION_SECONDS);}else scene(s,now,1);chrome(now);drawCaption(now);}
+function sceneAt(now){
+ const list=schedule();let i=list.findIndex(s=>now<s.end);if(i<0)i=list.length-1;
+ const s=list[i];return {scene:s,previous:list[i-1],local:now-s.start};
+}
+function portraitBackdrop(now){
+ const w=canvas.width,h=canvas.height,a=colors[project.accent];ctx.globalAlpha=1;
+ ctx.fillStyle="#0a0e0a";ctx.fillRect(0,0,w,h);
+ const sx=w*(.77+.035*Math.sin(now*.47)),sy=h*.31;
+ const glow=ctx.createRadialGradient(sx,sy,20,sx,sy,w*1.03);
+ glow.addColorStop(0,a+"1e");glow.addColorStop(.52,a+"0c");glow.addColorStop(1,a+"00");
+ ctx.fillStyle=glow;ctx.fillRect(0,0,w,h);
+ for(let x=24;x<w;x+=68)line(x,0,x,h,"#87968020");
+ for(let y=10;y<h;y+=68)line(0,y,w,y,"#8796801a");
+}
+function portraitChrome(now,alpha){
+ if(alpha<=0)return;
+ const w=canvas.width,h=canvas.height,m=66,a=colors[project.accent];ctx.save();ctx.globalAlpha=alpha;
+ if(project.brand.trim().toLowerCase()==="0xai")brandLogo(m-20,m-22,144);
+ else block(project.brand,m,m,w*.5,40,24,1,1.1,a,800);
+ text(project.date+" / 早报",w-m,m+8,29,"#d0d0c9",600,"right");
+ line(m,m+94,w-m,m+94,"#44493e",2);
+ line(m,h-m-42,w-m,h-m-42,"#3c4236",2);
+ line(m,h-m-42,m+(w-2*m)*clamp(now/total(),0,1),h-m-42,a,3);
+ text("人工智能 · 每日资讯",m,h-m-18,23,"#b4b7ab",500);
+ text("0xAI / DAILY",w-m,h-m-18,23,"#b4b7ab",600,"right");
+ ctx.restore();
+}
+function render(now){
+ size();now=clamp(Number(now)||0,0,total());const {scene:s,previous,local}=sceneAt(now);
+ if(project.format==="portrait"){
+  portraitBackdrop(now);
+  // Fade through the shared background so two different headlines never overlap.
+  if(previous&&local<TRANSITION_SECONDS){
+   const out=1-ease(local/PORTRAIT_OUT),into=ease((local-PORTRAIT_IN)/(TRANSITION_SECONDS-PORTRAIT_IN));
+   scene(previous,now,out);scene(s,now,into);
+   portraitChrome(now,previous.kind==="news"&&s.kind==="news"?1:previous.kind==="news"?out:s.kind==="news"?into:0);
+  }else{scene(s,now,1);if(s.kind==="news")portraitChrome(now,1);}
+ }else{
+  backdrop(now);
+  if(previous&&local<TRANSITION_SECONDS){const q=ease(local/TRANSITION_SECONDS);scene(previous,now,1-q,-18*q);scene(s,now,q,18*(1-q));transitionSweep(local/TRANSITION_SECONDS);}else scene(s,now,1);
+  chrome(now);
+ }
+ drawCaption(now);
+}
 function showTime(){const d=total();$("seek").value=Math.round(t/d*1000);const fmt=n=>Math.floor(n/60)+":"+String(Math.floor(n%60)).padStart(2,"0");$("time").textContent=fmt(t)+" / "+fmt(d);}
 function draw(){render(t);showTime();}
 function stop(){if(audio)audio.pause();playing=false;cancelAnimationFrame(raf);$("play").textContent="播放";}
