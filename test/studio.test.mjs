@@ -71,7 +71,9 @@ test('project capability, revision conflict, voice/render lifecycle',async()=>{
     assert.equal((await req('start',{revision:1,kind:'full',provider:'macos'})).status,200);
     let s;for(let i=0;i<100;i++){s=await read();if(s.job.status!=='running')break;await new Promise(r=>setTimeout(r,10));}
     assert.equal(s.job.status,'succeeded');assert.equal(s.state.revision,2);assert.ok(s.state.hasAudio&&s.state.hasVideo);
-    assert.equal(await (await req('download',{name:'daily-news.mp4'})).text(),'video');
+    const videoResponse=await req('download',{name:'daily-news.mp4'});
+    assert.match(videoResponse.headers.get('content-disposition'),/^attachment; filename="0xAI-daily-news_2026-12-10_16x9_\d{8}-\d{6}\.mp4"$/);
+    assert.equal(await videoResponse.text(),'video');
     assert.ok(lastAudio?.endsWith('narration.wav'));
     assert.equal((await req('start',{revision:2,kind:'render',silent:true})).status,200);
     for(let i=0;i<100;i++){s=await read();if(s.job.status!=='running')break;await new Promise(r=>setTimeout(r,10));}

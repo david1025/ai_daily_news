@@ -1,6 +1,6 @@
 import { readFile, writeFile, mkdtemp, realpath, lstat } from 'node:fs/promises';
 import { join, relative, resolve, isAbsolute, sep } from 'node:path';
-import {createStudio,normalizeProject,estimateSpeechDuration} from './studio.mjs';
+import {createStudio,normalizeProject,estimateSpeechDuration,videoFilename} from './studio.mjs';
 export const name='ai-daily-news';
 export const inject=['tools','workingDirectory','credentials'];
 const str={type:'string'};
@@ -64,7 +64,7 @@ export function apply(ctx,config={}){
   register('ai_daily_news_render','将已审核的项目逐帧渲染为 1080P 60fps H.264 MP4，返回视频与 SRT。需要本地 Chromium 和 FFmpeg。可选已经对齐节目时间轴的工作区音频文件；未提供则静音。',{type:'object',properties:{projectPath:str,audioPath:str},required:['projectPath'],additionalProperties:false},async(args,context)=>{
     const cwd=await realpath(await ctx.workingDirectory.ensure(context.agent,context.signal)),path=await inputFile(cwd,args.projectPath);
     const p=validate(JSON.parse(await readFile(path,'utf8')),{preserveTiming:true}),audio=args.audioPath?await inputFile(cwd,args.audioPath):undefined;
-    const folder=await mkdtemp(join(cwd,'ai-daily-news-video-')),output=join(folder,'daily-news.mp4');
+    const folder=await mkdtemp(join(cwd,'ai-daily-news-video-')),output=join(folder,videoFilename(p));
     const {renderVideo}=await import('./render.mjs');
     const result=await renderVideo({project:p,output,audio,signal:context.signal});
     return {...result,links:[link(cwd,result.output),link(cwd,result.srt),...Object.values(result.covers||{}).map(path=>link(cwd,path))],instructions:'在正文提供 MP4 和 SRT 链接。未提供口播时说明没有口播；若开启背景音乐或音效则仍有音轨；字幕没有 cues 时是估算时间。'};

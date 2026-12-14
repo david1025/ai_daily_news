@@ -41,6 +41,12 @@ function normalizeBookends(raw){
  // Absence preserves the legacy 3.5-second silent bookends and old WAV alignment.
  return Object.keys(out).length?{bookends:out}:{};
 }
+export function videoFilename(project,when=new Date(),extension='mp4'){
+ const date=/^\d{4}-\d{2}-\d{2}$/.test(project?.date||'')?project.date:'undated';
+ const format=project?.format==='portrait'?'9x16':'16x9';
+ const parts=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(when).map(p=>[p.type,p.value]));
+ return `0xAI-daily-news_${date}_${format}_${parts.year}${parts.month}${parts.day}-${parts.hour}${parts.minute}${parts.second}.${extension==='webm'?'webm':'mp4'}`;
+}
 export function normalizeProject(raw,{publish=false}={}){
   if(!raw||!Array.isArray(raw.news)||raw.news.length<1||raw.news.length>20||!/^\d{4}-\d{2}-\d{2}$/.test(raw.date||''))throw Error('需要有效日期与1–20条新闻');
   const news=raw.news.map((n,i)=>{
@@ -152,8 +158,9 @@ export function createStudio({root=join(homedir(),'.0xai-daily-news','projects')
     const id=name==='narration.wav'?state.voice:state.video;
     if(!id||!/^[a-f0-9-]{36}$/.test(id))throw Error('尚未生成该文件');
     const path=join(folder(key),id,name),info=await stat(path);
+    const filename=name==='daily-news.mp4'?videoFilename(state.project,info.mtime):name;
     const type=name.endsWith('.mp4')?'video/mp4':name.endsWith('.wav')?'audio/wav':name.endsWith('.png')?'image/png':'application/x-subrip';
-    return new Response(Readable.toWeb(createReadStream(path)),{headers:{'content-type':type,'content-length':String(info.size),'cache-control':'no-store','content-disposition':'attachment; filename="'+name+'"'}});
+    return new Response(Readable.toWeb(createReadStream(path)),{headers:{'content-type':type,'content-length':String(info.size),'cache-control':'no-store','content-disposition':'attachment; filename="'+filename+'"'}});
   }
   async function handle(request){
     try{
