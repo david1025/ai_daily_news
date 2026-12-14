@@ -105,3 +105,22 @@ test('MP4 export includes original background music by default even without narr
   assert.equal(probe.codec_name,'aac');
  }finally{await rm(folder,{recursive:true,force:true});}
 });
+
+
+test('voiced bookends share the absolute subtitle timeline in both formats',async()=>{
+ const browser=await launchBrowser();
+ try{const page=await browser.newPage();await page.goto(pathToFileURL(fileURLToPath(new URL('../index.html',import.meta.url))).href);
+ const result=await page.evaluate(async()=>{
+  const bookends={intro:{duration:6,cues:[{start:1.35,end:4,text:'欢迎收看'}]},outro:{duration:5,cues:[{start:.85,end:3,text:'下期见'}]}};
+  const p={date:'2026-12-14',bookends,news:[{headline:'测试',duration:8,narration:'正文。',cues:[{start:1,end:3,text:'正文。'}]}]};
+  const landscape=await window.newsStudio.load(p),portrait=await window.newsStudio.load({...p,format:'portrait'});
+  const ctx=document.getElementById('screen').getContext('2d'),fill=ctx.fillText,labels=[];
+  ctx.fillText=function(s){labels.push(s);return fill.apply(this,arguments);};
+  try{window.newsStudio.renderAt(7);}finally{ctx.fillText=fill;}
+  return {landscape,portrait,labels};
+ });
+ assert.equal(result.landscape.duration,19);assert.deepEqual(result.landscape.captions,result.portrait.captions);
+ assert.deepEqual(result.landscape.captions,[{start:1.35,end:4,text:'欢迎收看'},{start:7,end:9,text:'正文。'},{start:14.85,end:17,text:'下期见'}]);
+ assert.ok(result.labels.some(s=>s.includes('/ 日报')));assert.ok(!result.labels.some(s=>s.includes('/ 早报')));
+ }finally{await browser.close();}
+});

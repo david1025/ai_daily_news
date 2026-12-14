@@ -67,13 +67,24 @@ function audioSettings(raw){
  const music=typeof m==='string'&&m.length<=17000000&&/^data:audio\/(?:mpeg|wav|mp4|aac|ogg|webm|flac);base64,[A-Za-z0-9+/=]+$/.test(m)?m:'';
  return {effects:q.effects!==false,musicEnabled:q.musicEnabled!==false,preset:['morning','calm','pulse'].includes(q.preset)?q.preset:'morning',music,volume:typeof q.volume==='number'&&Number.isFinite(q.volume)?Math.max(0,Math.min(.35,q.volume)):.28,musicName:music&&typeof q.musicName==='string'?Array.from(q.musicName).slice(0,100).join(''):''};
 }
-function normalize(raw){if(!raw||!Array.isArray(raw.news)||raw.news.length<1||raw.news.length>20)throw Error("项目必须包含 1–20 条新闻");return {version:1,brand:clean(raw.brand,24)||"0xAI",date:/^\d{4}-\d{2}-\d{2}$/.test(raw.date||"")?raw.date:dateNow(),format:raw.format==="portrait"?"portrait":"landscape",accent:Object.hasOwn(colors,raw.accent)?raw.accent:"brand",subtitle:clean(raw.subtitle,50),sound:audioSettings(raw),news:raw.news.map(n=>{if(!n||typeof n!=="object")throw Error("无效新闻条目");let a={};for(const k of ["category","headline","summary","impact","source","url","narration"])a[k]=clean(n[k],limits[k]);a.headline=a.headline||"未填写标题";a.duration=clamp(Number.isFinite(Number(n.duration))&&Number(n.duration)>0?Math.round(Number(n.duration)):estimateSpeechDuration(a.narration),6,60);a.cues=Array.isArray(n.cues)&&n.cues.length<=100?n.cues.filter(q=>q&&Number.isFinite(q.start)&&Number.isFinite(q.end)&&q.start>=0&&q.end>q.start&&q.end<=a.duration&&typeof q.text==="string"&&Array.from(q.text).length<=48&&!placeholderCaption(q.text)).map(q=>({start:q.start,end:q.end,text:q.text})).sort((a,b)=>a.start-b.start):[];a.image=typeof n.image==="string"&&n.image.length<=14000000&&/^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(n.image)?n.image:"";return Object.assign(a,visualFields(n));})};}
+function normalizeBookends(raw){
+ const out={};
+ for(const kind of ['intro','outro']){
+  const scene=raw?.bookends?.[kind];
+  if(!scene||!Number.isInteger(scene.duration)||scene.duration<4||scene.duration>60||!Array.isArray(scene.cues)||!scene.cues.length||scene.cues.length>100)continue;
+  const cues=scene.cues.filter(q=>q&&Number.isFinite(q.start)&&Number.isFinite(q.end)&&q.start>=0&&q.end>q.start&&q.end<=scene.duration&&typeof q.text==='string'&&q.text.trim()&&Array.from(q.text).length<=48).map(q=>({start:q.start,end:q.end,text:q.text})).sort((a,b)=>a.start-b.start);
+  if(cues.length===scene.cues.length&&cues.every((q,i)=>!i||q.start>=cues[i-1].end))out[kind]={duration:scene.duration,cues};
+ }
+ // Absence preserves the legacy 3.5-second silent bookends and old WAV alignment.
+ return Object.keys(out).length?{bookends:out}:{};
+}
+function normalize(raw){if(!raw||!Array.isArray(raw.news)||raw.news.length<1||raw.news.length>20)throw Error("项目必须包含 1–20 条新闻");return {version:1,brand:clean(raw.brand,24)||"0xAI",date:/^\d{4}-\d{2}-\d{2}$/.test(raw.date||"")?raw.date:dateNow(),format:raw.format==="portrait"?"portrait":"landscape",accent:Object.hasOwn(colors,raw.accent)?raw.accent:"brand",subtitle:clean(raw.subtitle,50),sound:audioSettings(raw),...normalizeBookends(raw),news:raw.news.map(n=>{if(!n||typeof n!=="object")throw Error("无效新闻条目");let a={};for(const k of ["category","headline","summary","impact","source","url","narration"])a[k]=clean(n[k],limits[k]);a.headline=a.headline||"未填写标题";a.duration=clamp(Number.isFinite(Number(n.duration))&&Number(n.duration)>0?Math.round(Number(n.duration)):estimateSpeechDuration(a.narration),6,60);a.cues=Array.isArray(n.cues)&&n.cues.length<=100?n.cues.filter(q=>q&&Number.isFinite(q.start)&&Number.isFinite(q.end)&&q.start>=0&&q.end>q.start&&q.end<=a.duration&&typeof q.text==="string"&&Array.from(q.text).length<=48&&!placeholderCaption(q.text)).map(q=>({start:q.start,end:q.end,text:q.text})).sort((a,b)=>a.start-b.start):[];a.image=typeof n.image==="string"&&n.image.length<=14000000&&/^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(n.image)?n.image:"";return Object.assign(a,visualFields(n));})};}
 const storageKey="0xai-news-project-v1";let project;try{project=normalize(JSON.parse(localStorage.getItem(storageKey)));}catch{project=demo();}
 let selected=0,t=0,playing=false,last=0,raf=0,exporting=false,recorder=null,stream=null,discard=false,parts=[],exportEnd=0;
 const imageCache=new Map();let audio=null,audioUrl="",audioRevision=0;function detachAudio(){audioRevision++;if(audio){audio.pause();audio.src="";audio=null;}if(audioUrl){URL.revokeObjectURL(audioUrl);audioUrl="";} $("audioPick").textContent="载入口播";}function attachAudio(src){detachAudio();audio=new Audio(src);audio.preload="auto";$("audioPick").textContent="已载入口播";audio.onerror=()=>status("口播音频无法读取");}
 function status(s){$("status").textContent=s;}
 function persist(){if(window.parent!==window){window.parent.postMessage({channel:"0xai-studio",type:"dirty"},"*");return;}try{localStorage.setItem(storageKey,JSON.stringify(project));}catch{status("本地存储空间不足，请下载 JSON 保存项目。");}}
-function schedule(){let start=0;const list=[];function add(kind,duration,index=-1){list.push({kind,start,end:start+duration,duration,index});start+=duration;}add("intro",3.5);project.news.forEach((n,i)=>add("news",n.duration,i));add("outro",3.5);return list;}
+function schedule(){let start=0;const list=[];function add(kind,duration,index=-1){list.push({kind,start,end:start+duration,duration,index});start+=duration;}add("intro",project.bookends?.intro?.duration??3.5);project.news.forEach((n,i)=>add("news",n.duration,i));add("outro",project.bookends?.outro?.duration??3.5);return list;}
 function placeholderCaption(value){const s=String(value||'').trim();return !s||/^(?:我是字幕|字幕占位|字幕测试|测试字幕|示例字幕|这里填写|演示占位|请填写)/u.test(s);}
 function speechTokens(value){
  return String(value||'').match(/[A-Za-z0-9]+(?:[.'’_+/-][A-Za-z0-9]+)*|[A-Za-z0-9]+|[^\S\n]+|[\s\S]/gu)||[];
@@ -103,9 +114,40 @@ function splitSpeech(value){
  }).map(x=>x.trim()).filter(Boolean);
 }
 function splitNarration(value){
- const raw=String(value||'').trim();
+ const raw=String(value||'').trim(),wordSegmenter=new Intl.Segmenter('zh',{granularity:'word'});
  const sentences=Array.from(new Intl.Segmenter('zh',{granularity:'sentence'}).segment(raw),x=>x.segment);
- return sentences.flatMap(sentence=>splitByLimit(sentence,24,48));
+ const length=s=>Array.from(s).length;
+ const latin=/^[A-Za-z0-9]/;
+ return sentences.flatMap(sentence=>{
+  // Keep words, model versions, and short multi-word English names intact.
+  const tokens=[];
+  for(const token of sentence.match(/[A-Za-z0-9]+(?:[.'’_+/-][A-Za-z0-9]+)*(?:[ \t]+[A-Za-z0-9]+(?:[.'’_+/-][A-Za-z0-9]+)*)*|\p{Script=Han}+|[^\S\n]+|[\s\S]/gu)||[]){
+   const words=latin.test(token)&&length(token)>40?token.match(/[A-Za-z0-9]+(?:[.'’_+/-][A-Za-z0-9]+)*|[ \t]+/gu):/^\p{Script=Han}/u.test(token)?Array.from(wordSegmenter.segment(token),x=>x.segment):[token];
+   for(const word of words){
+    if(tokens.length&&/^[\s，。！？；、,.!?;：:…）】》」』”’%]+$/u.test(word))tokens[tokens.length-1]+=word;
+    else if(length(word)>48)tokens.push(...splitByLimit(word,24,48));
+    else tokens.push(word);
+   }
+  }
+  const lines=[];
+  while(tokens.length){
+   const remaining=length(tokens.join(''));
+   if(remaining<=24){lines.push(tokens.splice(0).join(''));break;}
+   let size=0,candidates=[];
+   for(let i=0;i<tokens.length;i++){
+    size+=length(tokens[i]);
+    if(size>24)break;
+    candidates.push({end:i+1,size,rest:remaining-size,natural:/[，、；：。！？,;:!?]\s*$/u.test(tokens[i])});
+   }
+   // Avoid orphaned final characters/words; prefer punctuation, then a word boundary.
+   const target=remaining<=30?Math.ceil(remaining/2):24;
+   const valid=candidates.filter(c=>c.rest>=6&&c.size>=8);
+   const choices=valid.length?valid:candidates;
+   choices.sort((a,b)=>(Math.abs(a.size-target)-(a.natural&&a.size>=10?5:0))-(Math.abs(b.size-target)-(b.natural&&b.size>=10?5:0)));
+   lines.push(tokens.splice(0,choices[0]?.end||1).join(''));
+  }
+  return lines;
+ }).filter(x=>x.trim());
 }
 function speechWeight(value){
  const tokens=speechTokens(value);return Math.max(1,tokens.reduce((sum,token)=>sum+(/^[A-Za-z0-9]/.test(token)?Math.max(1,Array.from(token).length*.45):/^\s+$/.test(token)?0:/^[，。！？；、,.!?;：:]$/.test(token)?.55:1),0));
@@ -113,7 +155,7 @@ function speechWeight(value){
 function captions(){
  const out=[];
  for(const s of schedule()){
-  if(s.kind!=="news")continue;
+  if(s.kind!=="news"){for(const q of project.bookends?.[s.kind]?.cues||[])if(!placeholderCaption(q.text))out.push({start:s.start+q.start,end:s.start+q.end,text:q.text});continue;}
   const n=project.news[s.index],cues=(n.cues||[]).filter(q=>q&&Number.isFinite(q.start)&&Number.isFinite(q.end)&&q.end>q.start&&!placeholderCaption(q.text));
   if(cues.length){for(const q of cues)out.push({start:s.start+q.start,end:s.start+q.end,text:q.text});continue;}
   const raw=(n.narration||"").trim();if(!raw||placeholderCaption(raw))continue;
@@ -455,7 +497,7 @@ function portraitChrome(now,alpha){
  const w=canvas.width,h=canvas.height,m=66,a=colors[project.accent];ctx.save();ctx.globalAlpha=alpha;
  if(project.brand.trim().toLowerCase()==="0xai")brandLogo(m-20,m-22,144);
  else block(project.brand,m,m,w*.5,40,24,1,1.1,a,800);
- text(project.date+" / 早报",w-m,m+8,29,"#d0d0c9",600,"right");
+ text(project.date+" / 日报",w-m,m+8,29,"#d0d0c9",600,"right");
  line(m,m+94,w-m,m+94,"#44493e",2);
  line(m,h-m-42,w-m,h-m-42,"#3c4236",2);
  line(m,h-m-42,m+(w-2*m)*clamp(now/total(),0,1),h-m-42,a,3);
@@ -483,7 +525,7 @@ function render(now){
 function showTime(){const d=total();$("seek").value=Math.round(t/d*1000);const fmt=n=>Math.floor(n/60)+":"+String(Math.floor(n%60)).padStart(2,"0");$("time").textContent=fmt(t)+" / "+fmt(d);}
 function draw(){render(t);showTime();}
 function stop(){if(audio)audio.pause();playing=false;cancelAnimationFrame(raf);$("play").textContent="播放";}
-function tick(now){if(!playing)return;t=clamp(t+(now-last)/1000,0,total());last=now;draw();if(t>=total()){stop();if(exporting&&recorder&&recorder.state==="recording"){exportEnd=performance.now();recorder.stop();}return;}raf=requestAnimationFrame(tick);}
+function tick(now){if(!playing)return;t=clamp(audio&&!exporting&&!audio.paused&&!audio.ended?audio.currentTime:t+(now-last)/1000,0,total());last=now;draw();if(t>=total()){stop();if(exporting&&recorder&&recorder.state==="recording"){exportEnd=performance.now();recorder.stop();}return;}raf=requestAnimationFrame(tick);}
 function play(){if(t>=total())t=0;stop();if(audio&&!exporting){audio.currentTime=t;audio.play().catch(()=>status("口播无法播放，请重新载入音频"));}playing=true;last=performance.now();$("play").textContent="暂停";raf=requestAnimationFrame(tick);}
 function jump(v){stop();t=clamp(v,0,total());if(audio)audio.currentTime=t;draw();}
 function fieldValues(){for(const k of ["brand","date","format","accent","subtitle"])$(k).value=project[k];const sound=audioSettings(project);$("effects").checked=sound.effects;$("musicEnabled").checked=sound.musicEnabled;$("musicPreset").value=sound.preset;$("musicVolume").value=Math.round(sound.volume*100);$("musicName").textContent=!sound.musicEnabled?"背景音乐已关闭":sound.musicName?"使用上传音乐："+sound.musicName:"使用内置原创曲目："+({morning:"0xAI Morning Brief",calm:"Quiet Focus",pulse:"Tech Pulse"}[sound.preset]);$("musicFile").value="";const n=project.news[selected];for(const k of ["category","headline","summary","impact","source","url","duration","narration"])$(k).value=n[k];$("imagePreview").hidden=!n.image;if(n.image)$("imagePreview").src=n.image;else $("imagePreview").removeAttribute("src");$("asset").value="";$("layout").value=n.layout||"auto";$("comparison").value=n.comparison?JSON.stringify(n.comparison,null,2):"";const list=$("assetList");list.replaceChildren();for(const [i,a] of (n.assets||[]).entries()){const row=document.createElement("div");row.style.cssText="display:grid;grid-template-columns:60px 1fr auto;gap:6px;align-items:center;margin:8px 0";const im=document.createElement(a.video?"video":"img");im.src=a.video||a.image;if(a.video){im.muted=true;im.preload="metadata";}im.style.cssText="width:60px;height:48px;object-fit:contain";const fields=document.createElement("div");for(const [key,hint] of [["description","素材内容说明"],["source","素材来源 / URL"]]){const input=document.createElement("input");input.placeholder=hint;input.value=a[key]||"";input.maxLength=key==="description"?80:500;input.onchange=()=>{a[key]=input.value;changed(false);};fields.append(input);}if(a.video){for(const key of ["start","end"]){const input=document.createElement("input");input.type="number";input.min="0";input.step=".1";input.placeholder=key==="start"?"入点（秒）":"出点（秒，可空）";input.value=a[key]??"";input.onchange=()=>{a[key]=input.value===""?null:Math.max(0,Number(input.value)||0);changed(false);};fields.append(input);}}const del=document.createElement("button");del.textContent="删除";del.onclick=()=>{n.assets.splice(i,1);changed(true);};row.append(im,fields,del);list.append(row);}}

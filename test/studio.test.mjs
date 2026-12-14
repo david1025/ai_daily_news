@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {createStudio,estimateSpeechDuration} from '../studio.mjs';
+import {createStudio,estimateSpeechDuration,normalizeProject} from '../studio.mjs';
 import {audioArgs,builtInMusicWav} from '../sound.mjs';
 import {readFile} from 'node:fs/promises';
 
@@ -135,4 +135,12 @@ test('TTS keys are saved in the DSH credential store and reused without exposing
   }finally{globalThis.fetch=before;}
   const deleted=await (await req('ttsSettingsDelete',{provider:'qwen'})).json();assert.equal(deleted.credentials.plan.configured,false);assert.equal(deleted.credentials.pay.configured,true);assert.equal(values.has('QWEN_TTS_API_KEY'),false);
  }finally{studio.close();await rm(root,{recursive:true,force:true});}
+});
+
+
+test('voiced bookends survive server normalization while legacy projects stay unchanged',()=>{
+ const raw={date:'2026-12-14',news:[{headline:'测试',duration:6}]};
+ const bookends={intro:{duration:6,cues:[{start:1.35,end:4,text:'欢迎收看'}]},outro:{duration:5,cues:[{start:.85,end:3,text:'下期见'}]}};
+ assert.equal(normalizeProject(raw).bookends,undefined);
+ assert.deepEqual(normalizeProject({...raw,bookends}).bookends,bookends);
 });

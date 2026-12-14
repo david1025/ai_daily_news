@@ -35,9 +35,40 @@ export function splitSpeech(value){
  }).map(x=>x.trim()).filter(Boolean);
 }
 export function splitNarration(value){
- const raw=String(value||'').trim();
+ const raw=String(value||'').trim(),wordSegmenter=new Intl.Segmenter('zh',{granularity:'word'});
  const sentences=Array.from(new Intl.Segmenter('zh',{granularity:'sentence'}).segment(raw),x=>x.segment);
- return sentences.flatMap(sentence=>splitByLimit(sentence,24,48));
+ const length=s=>Array.from(s).length;
+ const latin=/^[A-Za-z0-9]/;
+ return sentences.flatMap(sentence=>{
+  // Keep words, model versions, and short multi-word English names intact.
+  const tokens=[];
+  for(const token of sentence.match(/[A-Za-z0-9]+(?:[.'’_+/-][A-Za-z0-9]+)*(?:[ \t]+[A-Za-z0-9]+(?:[.'’_+/-][A-Za-z0-9]+)*)*|\p{Script=Han}+|[^\S\n]+|[\s\S]/gu)||[]){
+   const words=latin.test(token)&&length(token)>40?token.match(/[A-Za-z0-9]+(?:[.'’_+/-][A-Za-z0-9]+)*|[ \t]+/gu):/^\p{Script=Han}/u.test(token)?Array.from(wordSegmenter.segment(token),x=>x.segment):[token];
+   for(const word of words){
+    if(tokens.length&&/^[\s，。！？；、,.!?;：:…）】》」』”’%]+$/u.test(word))tokens[tokens.length-1]+=word;
+    else if(length(word)>48)tokens.push(...splitByLimit(word,24,48));
+    else tokens.push(word);
+   }
+  }
+  const lines=[];
+  while(tokens.length){
+   const remaining=length(tokens.join(''));
+   if(remaining<=24){lines.push(tokens.splice(0).join(''));break;}
+   let size=0,candidates=[];
+   for(let i=0;i<tokens.length;i++){
+    size+=length(tokens[i]);
+    if(size>24)break;
+    candidates.push({end:i+1,size,rest:remaining-size,natural:/[，、；：。！？,;:!?]\s*$/u.test(tokens[i])});
+   }
+   // Avoid orphaned final characters/words; prefer punctuation, then a word boundary.
+   const target=remaining<=30?Math.ceil(remaining/2):24;
+   const valid=candidates.filter(c=>c.rest>=6&&c.size>=8);
+   const choices=valid.length?valid:candidates;
+   choices.sort((a,b)=>(Math.abs(a.size-target)-(a.natural&&a.size>=10?5:0))-(Math.abs(b.size-target)-(b.natural&&b.size>=10?5:0)));
+   lines.push(tokens.splice(0,choices[0]?.end||1).join(''));
+  }
+  return lines;
+ }).filter(x=>x.trim());
 }
 function speechWeight(value){
  const tokens=speechTokens(value);return Math.max(1,tokens.reduce((sum,token)=>sum+(/^[A-Za-z0-9]/.test(token)?Math.max(1,Array.from(token).length*.45):/^\s+$/.test(token)?0:/^[，。！？；、,.!?;：:]$/.test(token)?.55:1),0));
@@ -47,32 +78,42 @@ export function wavFromPcm(pcm){
 }
 export async function buildVoice(project,{synthesize,signal,onProgress=()=>{}}){
   if(!project||!Array.isArray(project.news)||project.news.length<1||project.news.length>20)throw Error('需要1–20条新闻');
-  const result=structuredClone(project),buffers=[silence(3.5)];
-  let total=3.5,completed=0;
-  for(let i=0;i<result.news.length;i++){
-    const n=result.news[i];if(typeof n.narration!=='string'||!n.narration.trim()||Array.from(n.narration).length>600)throw Error('第'+(i+1)+'条新闻缺少口播稿或超过600字');
-    const chunks=splitSpeech(n.narration);if(!chunks.length)throw Error('口播稿为空');
-    const prefix=silence(.85),parts=[prefix],cues=[];let samples=prefix.length/2;
-    for(const [chunkIndex,text] of chunks.entries()){
+  const result=structuredClone(project),buffers=[];
+  let total=0,completed=0;
+  const programCount=result.news.length+2;
+  async function scene(narration,{label,prefix=.85,tail=.35,min=6}){
+    const chunks=splitNarration(narration);
+    if(!chunks.length)throw Error(label+'口播稿为空');
+    const head=silence(prefix),parts=[head],cues=[];let samples=head.length/2;
+    for(const [index,chunk] of chunks.entries()){
       if(signal?.aborted)throw Error('语音合成已取消');
-      const pcm=await synthesize(text,{signal});
+      const text=chunk.trim(),pcm=await synthesize(text,{signal});
       if(!Buffer.isBuffer(pcm)||!pcm.length||pcm.length%2)throw Error('TTS 返回无效 PCM');
-      const start=samples/RATE;samples+=pcm.length/2;
-      // Time captions within the measured speech segment; do not synthesize each caption independently.
-      const end=samples/RATE,lines=splitNarration(text),weights=lines.map(speechWeight),weight=weights.reduce((a,b)=>a+b,0);
-      let at=start;lines.forEach((line,index)=>{const to=index===lines.length-1?end:at+(end-start)*weights[index]/weight;cues.push({start:at,end:to,text:line.trim()});at=to;});
+      const start=samples/RATE;
+      samples+=pcm.length/2;
+      // Each caption owns the actual PCM returned for exactly its text.
+      cues.push({start,end:samples/RATE,text});
       parts.push(pcm);
-      if(chunkIndex<chunks.length-1){const pause=silence(.10);parts.push(pause);samples+=pause.length/2;}
-      if(samples/RATE+.35>60)throw Error('第'+(i+1)+'条新闻口播超过60秒，请缩短或拆分');
+      if(index<chunks.length-1&&/[。！？!?]$/u.test(text)){
+        const pause=silence(.10);parts.push(pause);samples+=pause.length/2;
+      }
+      if(samples/RATE+tail>60)throw Error(label+'口播超过60秒，请缩短或拆分');
     }
-    const duration=Math.max(6,Math.ceil(samples/RATE+.35));
-    const tail=Buffer.alloc(duration*RATE*2-samples*2);
-    parts.push(tail);buffers.push(...parts);n.duration=duration;n.cues=cues;total+=duration;
-    onProgress({completed:++completed,total:result.news.length});
+    const duration=Math.max(min,Math.ceil(samples/RATE+tail));
+    parts.push(Buffer.alloc(duration*RATE*2-samples*2));buffers.push(...parts);total+=duration;
+    onProgress({completed:++completed,total:programCount});
+    return {duration,cues};
   }
-  buffers.push(silence(3.5));total+=3.5;
+  result.bookends={};
+  result.bookends.intro=await scene('大家好，欢迎收看每日 AI 新闻。',{label:'片头',prefix:1.35,tail:.65,min:4});
+  for(const [i,n] of result.news.entries()){
+    if(typeof n.narration!=='string'||!n.narration.trim()||Array.from(n.narration).length>600)throw Error('第'+(i+1)+'条新闻缺少口播稿或超过600字');
+    Object.assign(n,await scene(n.narration,{label:'第'+(i+1)+'条新闻'}));
+  }
+  result.bookends.outro=await scene('感谢收看今天的 AI 日报，我们下期见。',{label:'片尾',tail:.65,min:4});
   return {project:result,wav:wavFromPcm(Buffer.concat(buffers)),duration:total};
 }
+
 export async function synthesizeProject(project,{folder,provider='macos',voice,token,allowNetwork=false,signal,onProgress}){
   if(!['macos','edge','qwen','qwen-pay'].includes(provider))throw Error('未知语音服务');
   if(provider==='macos'&&process.platform!=='darwin')throw Error('macOS say 仅支持 macOS；其他系统可配置 Edge TTS');

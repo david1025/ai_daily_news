@@ -30,6 +30,17 @@ function sameProgram(a,b){
  const {sound:_newSound,...newProgram}=b;
  return isDeepStrictEqual(oldProgram,newProgram);
 }
+function normalizeBookends(raw){
+ const out={};
+ for(const kind of ['intro','outro']){
+  const scene=raw?.bookends?.[kind];
+  if(!scene||!Number.isInteger(scene.duration)||scene.duration<4||scene.duration>60||!Array.isArray(scene.cues)||!scene.cues.length||scene.cues.length>100)continue;
+  const cues=scene.cues.filter(q=>q&&Number.isFinite(q.start)&&Number.isFinite(q.end)&&q.start>=0&&q.end>q.start&&q.end<=scene.duration&&typeof q.text==='string'&&q.text.trim()&&Array.from(q.text).length<=48).map(q=>({start:q.start,end:q.end,text:q.text})).sort((a,b)=>a.start-b.start);
+  if(cues.length===scene.cues.length&&cues.every((q,i)=>!i||q.start>=cues[i-1].end))out[kind]={duration:scene.duration,cues};
+ }
+ // Absence preserves the legacy 3.5-second silent bookends and old WAV alignment.
+ return Object.keys(out).length?{bookends:out}:{};
+}
 export function normalizeProject(raw,{publish=false}={}){
   if(!raw||!Array.isArray(raw.news)||raw.news.length<1||raw.news.length>20||!/^\d{4}-\d{2}-\d{2}$/.test(raw.date||''))throw Error('需要有效日期与1–20条新闻');
   const news=raw.news.map((n,i)=>{
@@ -43,7 +54,7 @@ export function normalizeProject(raw,{publish=false}={}){
     if(publish&&(!a.source||!/^https?:\/\//i.test(a.url)||a.headline==='未填写标题'))throw Error('第'+(i+1)+'条新闻必须填写来源、原文URL和标题');
     return a;
   });
-  return {version:1,brand:text(raw.brand,24)||'0xAI',date:raw.date,format:raw.format==='portrait'?'portrait':'landscape',accent:['brand','mint','blue','amber'].includes(raw.accent)?raw.accent:'brand',subtitle:text(raw.subtitle,50),sound:audioSettings(raw),news};
+  return {version:1,brand:text(raw.brand,24)||'0xAI',date:raw.date,format:raw.format==='portrait'?'portrait':'landscape',accent:['brand','mint','blue','amber'].includes(raw.accent)?raw.accent:'brand',subtitle:text(raw.subtitle,50),sound:audioSettings(raw),...normalizeBookends(raw),news};
 }
 const json=(data,status=200)=>Response.json(data,{status,headers:{'cache-control':'no-store'}});
 async function atomic(path,data){const tmp=path+'.'+randomUUID()+'.tmp';try{await writeFile(tmp,JSON.stringify(data),'utf8');await rename(tmp,path);}finally{await rm(tmp,{force:true});}}
@@ -112,7 +123,7 @@ export function createStudio({root=join(homedir(),'.0xai-daily-news','projects')
           await mkdir(dir,{recursive:true,mode:0o700});
           if(body.kind==='full'&&!render){const {launchBrowser}=await import('./browser.mjs');const {checkEncoder}=await import('./environment.mjs');await checkEncoder();const browser=await launchBrowser();await browser.close();}
           if(body.kind!=='render'){
-            job.phase='voice';job.completed=0;job.total=state.project.news.length;
+            job.phase='voice';job.completed=0;job.total=state.project.news.length+2;
             const synth=voice??(await import('./voice.mjs')).synthesizeProject;
             const result=await synth(state.project,{folder:dir,provider:body.provider,voice:body.voice,token:ttsToken,allowNetwork:body.allowNetwork===true,signal:job.controller.signal,onProgress:p=>{job.completed=p.completed;job.total=p.total;}});
             next={...state,revision:state.revision+1,project:normalizeProject(result.project),voice:job.id,video:null,updated:new Date().toISOString()};
