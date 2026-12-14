@@ -44,3 +44,30 @@ test('embedded editor keeps narration attached when music settings change',async
   assert.equal(sound.preset,'calm');assert.equal(sound.effects,false);assert.equal(sound.musicEnabled,false);
  }finally{await browser.close();}
 });
+
+
+test('online TTS consent persists per provider, defaults to false, and can be revoked',async()=>{
+ const client=await readFile(clientPath,'utf8');
+ const helpers=client.slice(client.indexOf('    const ttsStorage='),client.indexOf('    const readHistory='));
+ const data=new Map();
+ const storage={getItem:key=>data.get(key)??null,setItem:(key,value)=>data.set(key,value)};
+ const {readTtsPrefs,hasTtsConsent,withTtsConsent,ttsStorage}=new Function('localStorage',helpers+'\nreturn {readTtsPrefs,hasTtsConsent,withTtsConsent,ttsStorage};')(storage);
+ storage.setItem(ttsStorage,JSON.stringify({provider:'qwen',voices:{qwen:'test'}}));
+ let prefs=readTtsPrefs();
+ assert.equal(hasTtsConsent(prefs,'qwen'),false);
+ prefs=withTtsConsent(prefs,'qwen',true);
+ storage.setItem(ttsStorage,JSON.stringify(prefs));
+ prefs=readTtsPrefs();
+ assert.equal(hasTtsConsent(prefs,'qwen'),true);
+ assert.equal(hasTtsConsent(prefs,'qwen-pay'),false);
+ assert.equal(hasTtsConsent(prefs,'edge'),false);
+ assert.equal(hasTtsConsent(prefs,'macos'),false);
+ assert.equal(prefs.voices.qwen,'test');
+ prefs=withTtsConsent(prefs,'qwen-pay',true);
+ prefs=withTtsConsent(prefs,'qwen',false);
+ storage.setItem(ttsStorage,JSON.stringify(prefs));
+ prefs=readTtsPrefs();
+ assert.equal(hasTtsConsent(prefs,'qwen'),false);
+ assert.equal(hasTtsConsent(prefs,'qwen-pay'),true);
+ assert.equal(hasTtsConsent(prefs,'edge'),false);
+});
