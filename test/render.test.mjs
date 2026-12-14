@@ -124,3 +124,28 @@ test('voiced bookends share the absolute subtitle timeline in both formats',asyn
  assert.ok(result.labels.some(s=>s.includes('/ 日报')));assert.ok(!result.labels.some(s=>s.includes('/ 早报')));
  }finally{await browser.close();}
 });
+
+
+test('reported phrase is a single timed caption in landscape and portrait, both headers say daily',async()=>{
+ const browser=await launchBrowser();
+ try{const page=await browser.newPage();await page.goto(pathToFileURL(fileURLToPath(new URL('../index.html',import.meta.url))).href);
+ const result=await page.evaluate(async()=>{
+  const narration='WorkBuddy Code，整条博文只有一句话，没有解释原因和范围。';
+  const p={date:'2026-12-14',news:[{headline:'测试',duration:10,narration}]},out=[];
+  for(const format of ['landscape','portrait']){
+   const info=await window.newsStudio.load({...p,format});
+   const ctx=document.getElementById('screen').getContext('2d'),fill=ctx.fillText,labels=[];
+   ctx.fillText=function(s){labels.push(s);return fill.apply(this,arguments);};
+   try{window.newsStudio.renderAt(5);}finally{ctx.fillText=fill;}
+   out.push({info,labels});
+  }
+  return out;
+ });
+ for(const {info,labels} of result){
+  assert.equal(info.captions.length,1);
+  assert.ok(info.captions[0].text.includes('一句话'));
+  assert.ok(labels.some(s=>s.includes('/ 日报')));
+  assert.ok(!labels.some(s=>s.includes('…')));
+ }
+ }finally{await browser.close();}
+});

@@ -5,9 +5,9 @@ const rate=24000;
 test('split keeps text, balances orphan tails and respects word boundaries',()=>{
  const raw='今天是测试，'+ '一'.repeat(60)+'。下一条新闻！';
  const pieces=splitNarration(raw);assert.equal(pieces.join(''),raw);
- assert.ok(pieces.every(p=>Array.from(p).length<=24));
+ assert.ok(pieces.every(p=>Array.from(p.trim()).length<=48));
  const long='一'.repeat(24)+'字。';const parts=splitNarration(long);
- assert.equal(parts.join(''),long);assert.ok(parts.every(p=>p.length>=6));
+ assert.equal(parts.join(''),long);assert.ok(parts.every(p=>p.length>=6));assert.equal(parts.length,1);
  assert.ok(parts.every(p=>!/^[，。！？]/u.test(p)));
  const mixed='今天 Anthropic 发布 Claude 3.5，Black Forest Labs 也推出了新的产品。接下来关注 DeepSeek API。';
  const lines=splitNarration(mixed);assert.equal(lines.join(''),mixed);
@@ -30,11 +30,23 @@ test('real sample counts drive intro, news and outro scenes and captions',async(
  assert.equal(result.wav[44+Math.round((outroStart+.85)*rate)*2],1,'outro has actual PCM');
 });
 test('reject speech longer than scene maximum',async()=>{await assert.rejects(buildVoice({news:[{narration:'太长。'}]},{synthesize:async text=>Buffer.alloc(rate*2*(text==='太长。'?61:2))}),/超过60秒/);});
-test('mixed-language caption timings match actual unequal PCM segment lengths',async()=>{
+test('TTS reads complete sentences, not individual captions',async()=>{
  const raw='今天 Anthropic 发布 Claude 3.5，Black Forest Labs 也推出了新的产品。接下来关注 DeepSeek API。';
  const calls=[],result=await buildVoice({news:[{narration:raw}]},{synthesize:async text=>{calls.push(text);return Buffer.alloc(rate*2*calls.length);}});
- const cues=result.project.news[0].cues,expected=splitNarration(raw).map(s=>s.trim());
- assert.deepEqual(calls.slice(1,-1),expected);assert.deepEqual(cues.map(q=>q.text),expected);
- assert.ok(cues.every((q,i)=>Math.abs(q.end-q.start-(i+2))<1e-8&&(!i||q.start>=cues[i-1].end-1e-8)));
+ const cues=result.project.news[0].cues,expected=splitSpeech(raw);
+ assert.deepEqual(calls.slice(1,-1),expected);
+ assert.equal(cues.map(q=>q.text).join('').replace(/\s/g,''),raw.replace(/\s/g,''));
+ assert.ok(cues.every((q,i)=>q.end>q.start&&(!i||q.start>=cues[i-1].end-1e-8)));
  assert.ok(cues.every(q=>Array.from(q.text).length<=48));
+ assert.equal(cues.at(-1).text,expected.at(-1));
+});
+test('reported WorkBuddy phrase remains intact in speech and subtitles',async()=>{
+ const raw='WorkBuddy Code，整条博文只有一句话，没有解释原因和范围。';
+ const calls=[],result=await buildVoice({news:[{narration:raw}]},{synthesize:async text=>{calls.push(text);return Buffer.alloc(rate*2*4);}});
+ assert.deepEqual(calls.slice(1,-1),[raw]);
+ assert.deepEqual(result.project.news[0].cues,[{start:.85,end:4.85,text:raw}]);
+ const long='腾讯今日宣布了一个比较重要的产品更新消息，'+raw+'同时这次更名是否影响现有服务仍然有待官方进一步解释。';
+ const lines=splitNarration(long);
+ assert.equal(lines.join(''),long);assert.ok(lines.some(s=>s.includes('一句话')));
+ assert.ok(lines.every(s=>Array.from(s.trim()).length<=48));
 });

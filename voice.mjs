@@ -35,37 +35,40 @@ export function splitSpeech(value){
  }).map(x=>x.trim()).filter(Boolean);
 }
 export function splitNarration(value){
- const raw=String(value||'').trim(),wordSegmenter=new Intl.Segmenter('zh',{granularity:'word'});
- const sentences=Array.from(new Intl.Segmenter('zh',{granularity:'sentence'}).segment(raw),x=>x.segment);
+ const raw=String(value||'').trim(),segmenter=new Intl.Segmenter('zh',{granularity:'word'});
  const length=s=>Array.from(s).length;
- const latin=/^[A-Za-z0-9]/;
+ const sentences=Array.from(new Intl.Segmenter('zh',{granularity:'sentence'}).segment(raw),x=>x.segment);
  return sentences.flatMap(sentence=>{
-  // Keep words, model versions, and short multi-word English names intact.
+  // A subtitle can occupy two visual lines; never split a short sentence just to fit one.
+  if(length(sentence.trim())<=48)return [sentence];
   const tokens=[];
-  for(const token of sentence.match(/[A-Za-z0-9]+(?:[.'’_+/-][A-Za-z0-9]+)*(?:[ \t]+[A-Za-z0-9]+(?:[.'’_+/-][A-Za-z0-9]+)*)*|\p{Script=Han}+|[^\S\n]+|[\s\S]/gu)||[]){
-   const words=latin.test(token)&&length(token)>40?token.match(/[A-Za-z0-9]+(?:[.'’_+/-][A-Za-z0-9]+)*|[ \t]+/gu):/^\p{Script=Han}/u.test(token)?Array.from(wordSegmenter.segment(token),x=>x.segment):[token];
+  const latin=/^[A-Za-z0-9]/;
+  for(const run of sentence.match(/[A-Za-z0-9]+(?:[.'’_+/-][A-Za-z0-9]+)*(?:[ \t]+[A-Za-z0-9]+(?:[.'’_+/-][A-Za-z0-9]+)*)*|\p{Script=Han}+|[^\S\n]+|[\s\S]/gu)||[]){
+   const words=latin.test(run)&&length(run)>46?run.match(/[A-Za-z0-9]+(?:[.'’_+/-][A-Za-z0-9]+)*|[ \t]+/gu):
+    /^\p{Script=Han}/u.test(run)?run.split(/([零一二两三四五六七八九十百千万几]+(?:句话|条博文|条新闻|个问题|个模型|款产品))/u).filter(Boolean).flatMap(part=>/^[零一二两三四五六七八九十百千万几]+(?:句话|条博文|条新闻|个问题|个模型|款产品)$/u.test(part)?[part]:Array.from(segmenter.segment(part),x=>x.segment)):[run];
    for(const word of words){
-    if(tokens.length&&/^[\s，。！？；、,.!?;：:…）】》」』”’%]+$/u.test(word))tokens[tokens.length-1]+=word;
-    else if(length(word)>48)tokens.push(...splitByLimit(word,24,48));
+    if(tokens.length&&/^[\s，。！？；、,.!?;：:…）】》」』”’%]+$/u.test(word)&&length((tokens.at(-1)+word).trim())<=48)tokens[tokens.length-1]+=word;
+    else if(length(word)>48){const chars=Array.from(word);while(chars.length)tokens.push(chars.splice(0,40).join(''));}
     else tokens.push(word);
    }
   }
   const lines=[];
   while(tokens.length){
-   const remaining=length(tokens.join(''));
-   if(remaining<=24){lines.push(tokens.splice(0).join(''));break;}
-   let size=0,candidates=[];
+   const remaining=length(tokens.join('').trim());
+   if(remaining<=48){lines.push(tokens.splice(0).join(''));break;}
+   const candidates=[];let pending='';
    for(let i=0;i<tokens.length;i++){
-    size+=length(tokens[i]);
-    if(size>24)break;
-    candidates.push({end:i+1,size,rest:remaining-size,natural:/[，、；：。！？,;:!?]\s*$/u.test(tokens[i])});
+    pending+=tokens[i];const size=length(pending.trim());
+    if(size>48)break;
+    const rest=length(tokens.slice(i+1).join('').trim());
+    candidates.push({end:i+1,size,rest,natural:/[，、；：。！？,;:!?]\s*$/u.test(pending)});
    }
-   // Avoid orphaned final characters/words; prefer punctuation, then a word boundary.
-   const target=remaining<=30?Math.ceil(remaining/2):24;
-   const valid=candidates.filter(c=>c.rest>=6&&c.size>=8);
-   const choices=valid.length?valid:candidates;
-   choices.sort((a,b)=>(Math.abs(a.size-target)-(a.natural&&a.size>=10?5:0))-(Math.abs(b.size-target)-(b.natural&&b.size>=10?5:0)));
-   lines.push(tokens.splice(0,choices[0]?.end||1).join(''));
+   const valid=candidates.filter(c=>c.size>=8&&c.rest>=8);
+   const natural=valid.filter(c=>c.natural&&c.size>=12);
+   const pool=natural.length?natural:valid.length?valid:candidates;
+   const target=remaining<=84?Math.ceil(remaining/2):36;
+   pool.sort((a,b)=>Math.abs(a.size-target)-Math.abs(b.size-target));
+   lines.push(tokens.splice(0,pool[0]?.end||1).join(''));
   }
   return lines;
  }).filter(x=>x.trim());
@@ -82,7 +85,7 @@ export async function buildVoice(project,{synthesize,signal,onProgress=()=>{}}){
   let total=0,completed=0;
   const programCount=result.news.length+2;
   async function scene(narration,{label,prefix=.85,tail=.35,min=6}){
-    const chunks=splitNarration(narration);
+    const chunks=splitSpeech(narration);
     if(!chunks.length)throw Error(label+'口播稿为空');
     const head=silence(prefix),parts=[head],cues=[];let samples=head.length/2;
     for(const [index,chunk] of chunks.entries()){
@@ -91,8 +94,14 @@ export async function buildVoice(project,{synthesize,signal,onProgress=()=>{}}){
       if(!Buffer.isBuffer(pcm)||!pcm.length||pcm.length%2)throw Error('TTS 返回无效 PCM');
       const start=samples/RATE;
       samples+=pcm.length/2;
-      // Each caption owns the actual PCM returned for exactly its text.
-      cues.push({start,end:samples/RATE,text});
+      // Keep each spoken sentence continuous. A short sentence has one measured cue.
+      // Only longer sentences need estimated internal caption boundaries.
+      const end=samples/RATE,lines=splitNarration(text),weights=lines.map(speechWeight),weight=weights.reduce((a,b)=>a+b,0);
+      let at=start;
+      lines.forEach((line,i)=>{
+        const to=i===lines.length-1?end:at+(end-start)*weights[i]/weight;
+        cues.push({start:at,end:to,text:line.trim()});at=to;
+      });
       parts.push(pcm);
       if(index<chunks.length-1&&/[。！？!?]$/u.test(text)){
         const pause=silence(.10);parts.push(pause);samples+=pause.length/2;
