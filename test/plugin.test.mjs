@@ -44,3 +44,14 @@ test('agent requires factual copy and narration but allows news without an impac
   await assert.rejects(run({...item,impact:'待补充影响'}),/不允许使用占位内容/);
  }finally{await rm(dir,{recursive:true,force:true});}
 });
+
+test('frozen long topic accepts multiple shots and derives narration without mutation',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'daily-news-shots-')),registered=new Map();
+ try{
+  apply({tools:{register:t=>registered.set(t.name,t)},workingDirectory:{ensure:async()=>dir},inject:()=>{},effect:()=>{}},{studioRoot:join(dir,'state')});
+  const n={category:'模型',headline:'专题',summary:'核心事实',narration:'完整口播',source:'官方',url:'https://example.com',shots:[{headline:'发布',summary:'事实一',narration:'发布消息。'.repeat(45)},{headline:'性能',summary:'事实二',narration:'性能变化。'.repeat(45)}]};
+  const args=deepFreeze({project:{date:'2026-12-15',news:[n]}}),before=structuredClone(args);
+  const result=await registered.get('ai_daily_news_create').execute(args,{agent:{}}),p=JSON.parse(await readFile(join(dir,result.project),'utf8'));
+  assert.deepEqual(args,before);assert.ok(p.news[0].duration>60);assert.equal(p.news[0].shots.length,2);assert.equal(p.news[0].narration,n.shots.map(s=>s.narration).join('\n'));
+ }finally{await rm(dir,{recursive:true,force:true});}
+});

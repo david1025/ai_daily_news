@@ -84,13 +84,16 @@ export async function buildVoice(project,{synthesize,signal,onProgress=()=>{}}){
   const result=structuredClone(project),buffers=[];
   let total=0,completed=0;
   const programCount=result.news.length+2;
-  async function scene(narration,{label,prefix=.85,tail=.35,min=6}){
-    const chunks=splitSpeech(narration);
+  async function scene(narration,{label,prefix=.85,tail=.35,min=6,max=180,shots}) {
+    const groups=shots?.length?shots.map(s=>splitSpeech(s.narration)):[splitSpeech(narration)];
+    if(groups.some(g=>!g.length))throw Error(label+'分镜口播稿为空');
+    const chunks=groups.flatMap((g,shot)=>g.map(text=>({text,shot}))),shotStarts=[0];
     if(!chunks.length)throw Error(label+'口播稿为空');
     const head=silence(prefix),parts=[head],cues=[];let samples=head.length/2;
     for(const [index,chunk] of chunks.entries()){
       if(signal?.aborted)throw Error('语音合成已取消');
-      const text=chunk.trim(),pcm=await synthesize(text,{signal});
+      if(chunk.shot>0&&chunk.shot!==chunks[index-1].shot)shotStarts.push(samples/RATE);
+      const text=chunk.text.trim(),pcm=await synthesize(text,{signal});
       if(!Buffer.isBuffer(pcm)||!pcm.length||pcm.length%2)throw Error('TTS 返回无效 PCM');
       const start=samples/RATE;
       samples+=pcm.length/2;
@@ -106,20 +109,24 @@ export async function buildVoice(project,{synthesize,signal,onProgress=()=>{}}){
       if(index<chunks.length-1&&/[。！？!?]$/u.test(text)){
         const pause=silence(.10);parts.push(pause);samples+=pause.length/2;
       }
-      if(samples/RATE+tail>60)throw Error(label+'口播超过60秒，请缩短或拆分');
+      if(samples/RATE+tail>max)throw Error(label+'口播超过'+max+'秒，请缩短或拆分');
     }
     const duration=Math.max(min,Math.ceil(samples/RATE+tail));
     parts.push(Buffer.alloc(duration*RATE*2-samples*2));buffers.push(...parts);total+=duration;
     onProgress({completed:++completed,total:programCount});
-    return {duration,cues};
+    return {duration,cues,...(shots?.length?{shotStarts}:{})};
   }
   result.bookends={};
-  result.bookends.intro=await scene('大家好，欢迎收看每日 AI 新闻。',{label:'片头',prefix:1.35,tail:.65,min:4});
+  result.bookends.intro=await scene('大家好，欢迎收看每日 AI 新闻。',{label:'片头',prefix:1.35,tail:.65,min:4,max:60});
   for(const [i,n] of result.news.entries()){
-    if(typeof n.narration!=='string'||!n.narration.trim()||Array.from(n.narration).length>600)throw Error('第'+(i+1)+'条新闻缺少口播稿或超过600字');
-    Object.assign(n,await scene(n.narration,{label:'第'+(i+1)+'条新闻'}));
+    if(n.shots?.length){
+     if(n.shots.length<2||n.shots.length>8||n.shots.some(s=>typeof s.narration!=='string'||!s.narration.trim()))throw Error('无效分镜口播');
+     n.narration=n.shots.map(s=>s.narration.trim()).join('\n');
+    }else delete n.shotStarts;
+    if(typeof n.narration!=='string'||!n.narration.trim()||Array.from(n.narration).length>1500)throw Error('第'+(i+1)+'条新闻缺少口播稿或超过1500字');
+    Object.assign(n,await scene(n.narration,{label:'第'+(i+1)+'条新闻',shots:n.shots}));
   }
-  result.bookends.outro=await scene('感谢收看今天的 AI 日报，我们下期见。',{label:'片尾',tail:.65,min:4});
+  result.bookends.outro=await scene('感谢收看今天的 AI 日报，我们下期见。',{label:'片尾',tail:.65,min:4,max:60});
   return {project:result,wav:wavFromPcm(Buffer.concat(buffers)),duration:total};
 }
 

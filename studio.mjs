@@ -10,8 +10,8 @@ import {isDeepStrictEqual} from 'node:util';
 const keyPattern=/^[a-f0-9]{64}$/;
 const allowed=new Set(['project.json','narration.wav','daily-news.mp4','daily-news.srt','cover-landscape.png','cover-portrait.png','publish.md']);
 const text=(v,max)=>typeof v==='string'?Array.from(v.trim()).slice(0,max).join(''):'';
-export function estimateSpeechDuration(value){const s=String(value||'').trim();const han=(s.match(/\p{Script=Han}/gu)||[]).length;const latin=(s.match(/[A-Za-z0-9]+/g)||[]).reduce((n,w)=>n+Math.max(1,w.length*.55),0);const punctuation=(s.match(/[，。！？；、,.!?;:]/g)||[]).length;return Math.max(6,Math.min(60,Math.ceil((han+latin+punctuation*.2)/3.8+1.5)));}
-const fields={category:20,headline:64,summary:120,impact:65,source:55,url:1000,narration:600};
+export function estimateSpeechDuration(value){const s=String(value||'').trim();const han=(s.match(/\p{Script=Han}/gu)||[]).length;const latin=(s.match(/[A-Za-z0-9]+/g)||[]).reduce((n,w)=>n+Math.max(1,w.length*.55),0);const punctuation=(s.match(/[，。！？；、,.!?;:]/g)||[]).length;return Math.max(6,Math.min(180,Math.ceil((han+latin+punctuation*.2)/3.8+1.5)));}
+const fields={category:20,headline:64,summary:120,impact:65,source:55,url:1000,narration:1500};
 function visualFields(n){
  const clean=(v,m)=>typeof v==='string'?Array.from(v.trim()).slice(0,m).join(''):'';
  const valid=v=>typeof v==='string'&&v.length<=14000000&&/^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(v);
@@ -20,6 +20,32 @@ function visualFields(n){
  const q=n.comparison;const rows=Array.isArray(q?.rows)?q.rows.slice(0,4).filter(x=>x&&typeof x.value==='number'&&Number.isFinite(x.value)&&x.value>=0&&x.value<=1e12&&clean(x.label,35)).map(x=>({label:clean(x.label,35),value:x.value})):[];
  return {layout:['auto','feature','gallery','compare','brief'].includes(n.layout)?n.layout:'auto',assets,comparison:rows.length>=2&&clean(q.label,40)&&clean(q.unit,20)?{label:clean(q.label,40),unit:clean(q.unit,20),rows}:null};
 }
+
+ // Each shot references the story's shared assets; narration is derived from the ordered shots.
+function normalizeShots(raw,assetCount){
+ if(!Array.isArray(raw)||!raw.length)return [];
+ if(raw.length<2||raw.length>8)throw Error('分镜需要2–8个');
+ const shots=raw.map(s=>{
+  if(!s||typeof s!=='object')throw Error('无效分镜');
+  const headline=shotText(s.headline,64),summary=shotText(s.summary,120),narration=shotText(s.narration,1500);
+  if(!headline||!summary||!narration)throw Error('每个分镜需要标题、摘要和口播');
+  const visual=visualFields(s);
+  const assetIndices=Array.isArray(s.assetIndices)?[...new Set(s.assetIndices.filter(i=>Number.isInteger(i)&&i>=0&&i<assetCount))]:[];
+  return {headline,summary,impact:shotText(s.impact,65),narration,layout:visual.layout,comparison:visual.comparison,assetIndices};
+ });
+ if(Array.from(shotNarration(shots)).length>1500)throw Error('分镜口播合计超过1500字');
+ return shots;
+}
+function shotText(v,max){return typeof v==='string'?Array.from(v.trim()).slice(0,max).join(''):'';}
+function shotNarration(shots){return shots.map(s=>s.narration).join('\n');}
+function validShotStarts(starts,count,duration){return Array.isArray(starts)&&starts.length===count&&starts[0]===0&&starts.every((v,i)=>Number.isFinite(v)&&v>=0&&v<duration&&(!i||v>starts[i-1]));}
+export function shotBoundaries(n){
+ if(!n.shots?.length)return [0,n.duration];
+ if(validShotStarts(n.shotStarts,n.shots.length,n.duration))return [...n.shotStarts,n.duration];
+ const weights=n.shots.map(s=>Math.max(1,estimateSpeechDuration(s.narration)-1.5)),sum=weights.reduce((a,b)=>a+b,0);
+ let at=0;return [0,...weights.map((w,i)=>i===weights.length-1?n.duration:(at+=n.duration*w/sum))];
+}
+
 function audioSettings(raw){
  const q=raw?.sound||{},m=q.music;
  const music=typeof m==='string'&&m.length<=17000000&&/^data:audio\/(?:mpeg|wav|mp4|aac|ogg|webm|flac);base64,[A-Za-z0-9+/=]+$/.test(m)?m:'';
@@ -53,10 +79,13 @@ export function normalizeProject(raw,{publish=false}={}){
     if(!n||typeof n!=='object')throw Error('无效新闻');
     const a={};for(const [k,max] of Object.entries(fields))a[k]=text(n[k],max);
     a.headline=a.headline||'未填写标题';
-    a.duration=Number.isFinite(Number(n.duration))&&Number(n.duration)>0?Math.max(6,Math.min(60,Math.round(Number(n.duration)))):estimateSpeechDuration(a.narration);
-    a.cues=Array.isArray(n.cues)&&n.cues.length<=100?n.cues.filter(q=>q&&Number.isFinite(q.start)&&Number.isFinite(q.end)&&q.start>=0&&q.end>q.start&&q.end<=a.duration&&typeof q.text==='string'&&Array.from(q.text).length<=48).map(q=>({start:q.start,end:q.end,text:q.text})).sort((a,b)=>a.start-b.start):[];
-    a.image=typeof n.image==='string'&&n.image.length<=14000000&&/^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(n.image)?n.image:'';
     Object.assign(a,visualFields(n));
+    const shots=normalizeShots(n.shots,a.assets.length||(typeof n.image==='string'&&/^data:image\/(?:png|jpeg|webp|gif);base64,/.test(n.image)?1:0));
+    if(shots.length){a.shots=shots;a.narration=shotNarration(shots);}
+    a.duration=Number.isFinite(Number(n.duration))&&Number(n.duration)>0?Math.max(6,Math.min(180,Math.round(Number(n.duration)))):estimateSpeechDuration(a.narration);
+    a.cues=Array.isArray(n.cues)&&n.cues.length<=1500?n.cues.filter(q=>q&&Number.isFinite(q.start)&&Number.isFinite(q.end)&&q.start>=0&&q.end>q.start&&q.end<=a.duration&&typeof q.text==='string'&&Array.from(q.text).length<=48).map(q=>({start:q.start,end:q.end,text:q.text})).sort((a,b)=>a.start-b.start):[];
+    a.image=typeof n.image==='string'&&n.image.length<=14000000&&/^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(n.image)?n.image:'';
+    if(shots.length&&validShotStarts(n.shotStarts,shots.length,a.duration))a.shotStarts=[...n.shotStarts];
     if(publish&&(!a.source||!/^https?:\/\//i.test(a.url)||a.headline==='未填写标题'))throw Error('第'+(i+1)+'条新闻必须填写来源、原文URL和标题');
     return a;
   });

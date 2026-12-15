@@ -29,7 +29,7 @@ test('real sample counts drive intro, news and outro scenes and captions',async(
  const outroStart=6+10+6;
  assert.equal(result.wav[44+Math.round((outroStart+.85)*rate)*2],1,'outro has actual PCM');
 });
-test('reject speech longer than scene maximum',async()=>{await assert.rejects(buildVoice({news:[{narration:'太长。'}]},{synthesize:async text=>Buffer.alloc(rate*2*(text==='太长。'?61:2))}),/超过60秒/);});
+test('reject speech longer than scene maximum',async()=>{await assert.rejects(buildVoice({news:[{narration:'太长。'}]},{synthesize:async text=>Buffer.alloc(rate*2*(text==='太长。'?181:2))}),/超过180秒/);});
 test('TTS reads complete sentences, not individual captions',async()=>{
  const raw='今天 Anthropic 发布 Claude 3.5，Black Forest Labs 也推出了新的产品。接下来关注 DeepSeek API。';
  const calls=[],result=await buildVoice({news:[{narration:raw}]},{synthesize:async text=>{calls.push(text);return Buffer.alloc(rate*2*calls.length);}});
@@ -49,4 +49,12 @@ test('reported WorkBuddy phrase remains intact in speech and subtitles',async()=
  const lines=splitNarration(long);
  assert.equal(lines.join(''),long);assert.ok(lines.some(s=>s.includes('一句话')));
  assert.ok(lines.every(s=>Array.from(s.trim()).length<=48));
+});
+
+test('long story and measured shot boundaries keep one contiguous WAV and caption timeline',async()=>{
+ const shots=[{narration:'第一部分。'},{narration:'第二部分。'}],project={news:[{narration:'旧口播',shots}]};
+ const result=await buildVoice(project,{synthesize:async text=>Buffer.alloc(rate*2*(text==='第一部分。'?40:text==='第二部分。'?45:2))});
+ const n=result.project.news[0];assert.equal(n.duration,87);assert.equal(n.shotStarts.length,2);assert.equal(n.shotStarts[0],0);
+ assert.ok(n.shotStarts[1]>40&&n.shotStarts[1]<42);assert.equal(n.cues[1].start,n.shotStarts[1]);assert.ok(n.cues[1].end>60);
+ assert.equal(result.wav.length,44+result.duration*rate*2);assert.equal(project.news[0].narration,'旧口播');
 });

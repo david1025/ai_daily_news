@@ -69,3 +69,19 @@ test('long briefs stay above captions and break before a whole percentage or pun
  assert.ok(amount.includes('4.69%，'));
  assert.ok(punctuation.every(line=>!line.match(/^[，。]/)));
 });
+
+test('topic switches shot visuals after 60 seconds in both formats without duplicating the news timeline',async t=>{
+ const browser=await launchBrowser();t.after(()=>browser.close());const page=await browser.newPage();
+ await page.goto(new URL('../index.html',import.meta.url).href);
+ for(const format of ['landscape','portrait']){
+  const result=await page.evaluate(async format=>{
+   const studio=window.newsStudio,info=await studio.load({date:'2026-12-15',format,news:[{headline:'专题',summary:'主题',duration:120,source:'官方',shots:[{headline:'第一分镜',summary:'事实一',narration:'第一段。'},{headline:'第二分镜',summary:'事实二',narration:'第二段。'}],shotStarts:[0,70],cues:[{start:71,end:110,text:'第二段。'}]}]});
+   const ctx=document.getElementById('screen').getContext('2d'),draw=ctx.fillText,copy=[];
+   try{ctx.fillText=function(s,...args){copy.push(s);return draw.call(this,s,...args);};await studio.renderAtAsync(80);}
+   finally{ctx.fillText=draw;}
+   return {info,copy,project:studio.project()};
+  },format);
+  assert.equal(result.info.duration,127);assert.equal(result.info.scenes.length,3);assert.equal(result.info.visualScenes.length,4);assert.equal(result.info.visualScenes[2].start,73.5);
+  assert.ok(result.copy.includes('第二分镜'));assert.ok(!result.copy.includes('第一分镜'));assert.ok(result.copy.includes('第二段。'));assert.equal(result.project.news[0].duration,120);
+ }
+});

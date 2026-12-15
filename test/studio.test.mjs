@@ -102,7 +102,7 @@ test('project library lists saved projects newest first without exposing project
  const req=()=>studio.handle(new Request('http://localhost/api/ai-daily-news.studio',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action:'list'})}));
  try{const p={date:'2026-12-10',news:[{headline:'历史节目A',summary:'事实',impact:'观点',narration:'这是一段口播内容。',source:'来源',url:'https://example.com',duration:8}]};await studio.saveAgent(a,p);await new Promise(r=>setTimeout(r,5));await studio.saveAgent(b,{...p,date:'2026-12-11',news:[{...p.news[0],headline:'历史节目B'}]});const response=await req(),body=await response.json();assert.equal(response.status,200);assert.deepEqual(body.projects.map(x=>x.key),[b,a]);assert.equal(body.projects[0].title,'历史节目B');assert.equal(body.projects[0].newsCount,1);assert.equal('project' in body.projects[0],false);}finally{studio.close();await rm(root,{recursive:true,force:true});}
 });
-test('speech duration is estimated from narration length and clamped',()=>{assert.equal(estimateSpeechDuration('短消息。'),6);assert.ok(estimateSpeechDuration('这是一个较长的人工智能模型发布消息，包含核心能力、开放范围、发布时间和实际应用影响。')>estimateSpeechDuration('模型发布。'));assert.equal(estimateSpeechDuration('人工智能'.repeat(500)),60);});
+test('speech duration is estimated from narration length and clamped',()=>{assert.equal(estimateSpeechDuration('短消息。'),6);assert.ok(estimateSpeechDuration('这是一个较长的人工智能模型发布消息，包含核心能力、开放范围、发布时间和实际应用影响。')>estimateSpeechDuration('模型发布。'));assert.equal(estimateSpeechDuration('人工智能'.repeat(500)),180);});
 
 
 test('TTS keys are saved in the DSH credential store and reused without exposing their values',async()=>{
@@ -146,4 +146,9 @@ test('voiced bookends survive server normalization while legacy projects stay un
  const bookends={intro:{duration:6,cues:[{start:1.35,end:4,text:'欢迎收看'}]},outro:{duration:5,cues:[{start:.85,end:3,text:'下期见'}]}};
  assert.equal(normalizeProject(raw).bookends,undefined);
  assert.deepEqual(normalizeProject({...raw,bookends}).bookends,bookends);
+});
+
+test('long story normalization preserves measured shot starts and late captions',()=>{
+ const p=normalizeProject({date:'2026-12-15',news:[{headline:'专题',duration:120,shots:[{headline:'发布',summary:'事实一',narration:'第一段。'},{headline:'性能',summary:'事实二',narration:'第二段。'}],shotStarts:[0,65],cues:[{start:65,end:110,text:'第二段。'}]}]});
+ assert.equal(p.news[0].duration,120);assert.deepEqual(p.news[0].shotStarts,[0,65]);assert.equal(p.news[0].narration,'第一段。\n第二段。');assert.equal(p.news[0].cues.length,1);
 });
