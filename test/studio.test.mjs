@@ -64,6 +64,7 @@ test('project capability, revision conflict, voice/render lifecycle',async()=>{
   const req=(action,body={})=>studio.handle(new Request('http://localhost/api/ai-daily-news.studio',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action,key,...body})}));
   const read=async()=>await (await req('read')).json();
   try{
+    Object.freeze(p.news[0]);Object.freeze(p.news);Object.freeze(p);
     await studio.saveAgent(key,p);await assert.rejects(studio.saveAgent(key,p),/不可覆盖/);
     assert.equal((await (await req('read',{key:other})).json()).state,null);
     assert.equal((await req('save',{revision:0,project:p})).status,400);
