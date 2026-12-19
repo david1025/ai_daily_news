@@ -31,7 +31,7 @@ body.embedded>header{display:none}body.embedded main{height:100vh;max-width:none
 <label for="impact">影响（选填，建议 25 字以内；不重复新闻要点）</label><textarea id="impact" maxlength="65" rows="2"></textarea>
 <label for="narration">独立口播稿（完整讲述新闻，字幕只依据这份稿件）</label><textarea id="narration" maxlength="1500" rows="4"></textarea><label for="source">来源名称 / 发布日期</label><input id="source" maxlength="55">
 <div id="shotEditor"></div><label for="url">原文 URL（保留在项目文件中）</label><input id="url" type="url" maxlength="1000">
-<label for="layout">新闻场景</label><select id="layout"><option value="auto">自动</option><option value="feature">重点新闻</option><option value="gallery">产品图集</option><option value="compare">数据对比</option><option value="brief">文字快讯</option></select><label for="comparison">数据对比（同指标同单位 JSON）</label><textarea id="comparison" rows="3" placeholder='{"label":"得分","unit":"分","rows":[{"label":"A","value":80},{"label":"B","value":90}]}'></textarea><label for="asset">新闻素材（图片 / 官方视频，最多4项）</label><input id="asset" type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,.mp4,.webm"><img id="imagePreview" alt="新闻素材" hidden><div id="assetList"></div><div class="row"><button id="clearImage">移除图片</button><span class="muted">视频默认静音，支持指定入点/出点，片段结束后停留末帧。</span></div>
+<label for="layout">新闻场景</label><select id="layout"><option value="auto">自动</option><option value="feature">重点新闻</option><option value="gallery">产品图集</option><option value="compare">数据对比</option><option value="brief">文字快讯</option></select><label for="comparison">数据对比（同指标同单位 JSON）</label><textarea id="comparison" rows="3" placeholder='{"label":"得分","unit":"分","rows":[{"label":"A","value":80},{"label":"B","value":90}]}'></textarea><label for="asset">新闻素材（图片 / 官方视频，最多4项）</label><input id="asset" type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,.mp4,.webm"><img id="imagePreview" alt="新闻素材" hidden><div id="assetList"></div><div class="row"><button id="clearImage">移除图片</button><span class="muted">有素材时大画面播出，保留字幕安全区。视频素材默认静音，由口播讲解；支持入点和出点，片段结束停在末帧。</span></div>
 </div><hr><div class="row"><button id="reset" class="danger">重置为演示项目</button></div><p class="muted">演示内容仅用于检查动画，不是真实新闻。发布前请核实原文、时间和素材授权。浏览器 WebM 录制仍为静音；载入口播仅用于预览。原生 MP4 使用离线渲染工具，可附加口播音频。自动字幕为估算时间，精确时间需提供 cues。</p>
 </section>
 <section class="preview"><div class="row" style="justify-content:space-between"><h2>视频预览</h2><span id="resolution" class="muted"></span></div><div class="stage"><canvas id="screen" width="1920" height="1080" aria-label="新闻视频画面"></canvas></div>
@@ -222,23 +222,20 @@ function videoReady(v){if(v.readyState>=2)return Promise.resolve();return new Pr
 function targetVideoTime(a,v,local){const max=Math.max(0,(Number.isFinite(v.duration)?v.duration:0)-.04),start=Math.min(max,Math.max(0,Number(a.start)||0)),end=a.end&&a.end>start?Math.min(max,a.end):max;return Math.min(end,start+Math.max(0,local));}
 async function seekVideo(a,local){const v=videoFor(a.video);await videoReady(v);const at=targetVideoTime(a,v,local);if(Math.abs(v.currentTime-at)<.001&&!v.seeking)return;await new Promise((resolve,reject)=>{const timer=setTimeout(()=>finish(Error("视频定位超时")),15000);const done=()=>finish(),failed=()=>finish(Error("视频定位失败"));function finish(e){clearTimeout(timer);v.removeEventListener("seeked",done);v.removeEventListener("error",failed);e?reject(e):resolve();}v.addEventListener("seeked",done,{once:true});v.addEventListener("error",failed,{once:true});v.currentTime=at;});}
 function clearVideos(){for(const v of videoCache.values()){v.pause();v.removeAttribute("src");v.load();}videoCache.clear();}
-function mediaAt(n,local,duration){const assets=newsAssets(n),span=duration/Math.max(1,assets.length),pos=Math.min(assets.length-1,Math.floor(local/span));return {assets,span,pos,offset:local-pos*span};}
+function mediaAt(n,local,duration){const assets=newsAssets(n),span=duration/Math.max(1,assets.length),pos=Math.min(assets.length-1,Math.floor(local/span));return {asset:assets[pos],count:assets.length,pos,offset:local-pos*span};}
 function prepareVideoShot(s,now,work){
  if(s.kind!=="news")return;
- const n=visualNews(s),local=clamp(now-s.start,0,s.duration),portrait=project.format==="portrait";
- const cut=portrait?portraitMediaCut(n,s.duration):null;
- if(portrait&&(!cut||!inPortraitMedia(cut,local)))return;
- const {assets,span,pos,offset}=mediaAt(n,cut?local-cut.start:local,cut?cut.end-cut.start:s.duration);
- if(assets[pos]?.video&&!work.has(assets[pos].video))work.set(assets[pos].video,[assets[pos],offset]);
- if(!portrait&&pos>0&&offset<.35&&assets[pos-1]?.video&&!work.has(assets[pos-1].video))work.set(assets[pos-1].video,[assets[pos-1],span]);
+ const n=visualNews(s);
+ if(sceneMode(n)!=="media")return;
+ const {asset,offset}=mediaAt(n,clamp(now-s.start,0,s.duration),s.duration);
+ if(asset?.video&&!work.has(asset.video))work.set(asset.video,[asset,offset]);
 }
 async function prepareVideoFrame(now){
  const {scene:s,previous,local}=sceneAt(now),work=new Map();
  prepareVideoShot(s,now,work);
- if(previous&&local<(project.format==="portrait"?PORTRAIT_OUT:.48))prepareVideoShot(previous,now,work);
+ if(previous&&local<(project.format==="portrait"?PORTRAIT_OUT:TRANSITION_SECONDS))prepareVideoShot(previous,now,work);
  await Promise.all([...work.values()].map(([a,t])=>seekVideo(a,t)));
 }
-function drawAsset(asset,n,x,y,w,h,local){if(!asset.video){media({image:asset.image,category:n.category},x,y,w,h,local);return;}const v=videoFor(asset.video);rr(x,y,w,h,24,"#111111","#383838");if(!offlineFrame&&v.readyState>=2&&!v.seeking){const at=targetVideoTime(asset,v,local);if(Math.abs(v.currentTime-at)>.10)v.currentTime=at;}if(v.readyState>=2&&v.videoWidth){const scale=Math.min((w-24)/v.videoWidth,(h-24)/v.videoHeight),iw=v.videoWidth*scale,ih=v.videoHeight*scale;ctx.drawImage(v,x+(w-iw)/2,y+(h-ih)/2,iw,ih);}else{text("视频载入中",x+w/2,y+h/2-20,28,"#a8a8a0",700,"center");}}
 async function prepareImages(){await Promise.all(project.news.flatMap(n=>newsAssets(n).map(async a=>{try{if(a.video){try{await videoReady(videoFor(a.video));}catch(e){if(window.parent===window&&location.protocol==="file:")throw e;status("当前浏览器无法预览某个视频；MP4 导出会进行转码。");}}else await imageFor(a.image).decode();}catch{throw Error("素材无法解码："+n.headline);}})));}
 function size(){const p=project.format==="portrait";const w=p?1080:1920,h=p?1920:1080;if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}$("resolution").textContent=w+" × "+h+" / 60 fps";}
 function rr(x,y,w,h,r,fill,stroke){ctx.beginPath();ctx.roundRect(x,y,w,h,r);if(fill){ctx.fillStyle=fill;ctx.fill();}if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=2;ctx.stroke();}}
@@ -299,26 +296,20 @@ function block(s,x,y,w,px,min,maxLines,lineHeight,color,weight=600){return paint
 const ease=x=>{x=clamp(x,0,1);return x*x*(3-2*x);};
 function backdrop(now){const w=canvas.width,h=canvas.height,a=colors[project.accent];ctx.globalAlpha=1;ctx.fillStyle="#080808";ctx.fillRect(0,0,w,h);let g=ctx.createRadialGradient(w*.85,h*.22,10,w*.85,h*.22,w*.65);g.addColorStop(0,a+"13");g.addColorStop(1,"#08080800");ctx.fillStyle=g;ctx.fillRect(0,0,w,h);ctx.strokeStyle="#343434";ctx.lineWidth=1;ctx.globalAlpha=.27;const step=72,offset=(now*5)%step;for(let x=-step+offset;x<w;x+=step)line(x,0,x,h,"#343434");for(let y=0;y<h;y+=step)line(0,y,w,y,"#343434");ctx.globalAlpha=1;}
 function chrome(now){const w=canvas.width,h=canvas.height,p=project.format==="portrait",m=p?66:90,a=colors[project.accent],active=schedule().find(s=>now<s.end);if(active&&active.kind!=="news"){text(project.date,w-m,m+6,p?25:23,"#b8b8ae",500,"right");return;}if(project.brand.trim().toLowerCase()==="0xai"){brandLogo(m,m,132);}else{text(project.brand,m,m,p?39:36,a,800);}text("AI DAILY BRIEF",m,m+64,p?21:19,"#a8a8a0",700);text(project.date+" / 日报",w-m,m+6,p?30:28,"#d0d0c9",500,"right");line(m,m+94,w-m,m+94,"#3a3a3a",2);line(m,h-m-42,w-m,h-m-42,"#3a3a3a",2);line(m,h-m-42,m+(w-2*m)*clamp(now/total(),0,1),h-m-42,a,4);text("人工智能 · 每日资讯",m,h-m-18,p?23:23,"#aaa9a5",500);text("0xAI / DAILY",w-m,h-m-18,p?23:23,"#aaa9a5",600,"right");}
-function media(n,x,y,w,h,local){const a=colors[project.accent];rr(x,y,w,h,24,"#151515","#383838");ctx.save();ctx.beginPath();ctx.roundRect(x+2,y+2,w-4,h-4,22);ctx.clip();let img=imageFor(n.image);if(img&&img.complete&&img.naturalWidth){const pad=26,scale=Math.min((w-2*pad)/img.naturalWidth,(h-2*pad)/img.naturalHeight),iw=img.naturalWidth*scale,ih=img.naturalHeight*scale;ctx.drawImage(img,x+(w-iw)/2,y+(h-ih)/2,iw,ih);}else{const cx=x+w/2,cy=y+h/2;for(let k=0;k<4;k++){ctx.beginPath();ctx.ellipse(cx,cy,w*(.19+k*.06),h*(.13+k*.055),local*.08+k*.27,0,Math.PI*2);ctx.strokeStyle=a+"55";ctx.lineWidth=2;ctx.stroke();}rr(cx-76,cy-48,152,96,18,"#242424",a);text("AI",cx,cy-30,55,a,800,"center");text(n.category||"NEWS",cx,y+h-65,24,"#bcbcb5",600,"center");}ctx.restore();}
 function sceneMode(n){
  if(n.layout==="brief")return "brief";
- if((!n.layout||n.layout==="auto"||n.layout==="compare")&&n.comparison?.rows?.length>=2)return "compare";
- return newsAssets(n).length?"media":"brief";
+ const hasComparison=n.comparison?.rows?.length>=2;
+ if(n.layout==="compare"&&hasComparison)return "compare";
+ if(newsAssets(n).length)return "media";
+ return hasComparison&&(!n.layout||n.layout==="auto")?"compare":"brief";
 }
-function visualPanel(n,x,y,w,h,local,duration){
- const a=colors[project.accent],assets=newsAssets(n),q=n.comparison;
- if(sceneMode(n)==="compare"){
+function comparisonPanel(n,x,y,w,h,local){
+ const a=colors[project.accent],q=n.comparison;
   rr(x,y,w,h,24,"#151515","#383838");const title=measureBlock(q.label,w-60,34,23,2,1.12,800,76);paintBlock(title,x+30,y+24,"#f5f5f1");const unitY=y+24+title.height+12;text("单位："+q.unit,x+30,unitY,22,"#a8a8a0");
   const rowsY=unitY+34,max=Math.max(1,...q.rows.map(r=>r.value)),step=(y+h-18-rowsY)/q.rows.length;
-  q.rows.forEach((r,i)=>{const yy=rowsY+i*step,px=step<55?21:25,barY=yy+px+5,barH=Math.min(16,Math.max(8,step-px-11));block(r.label,x+30,yy,w-155,px,17,1,1.1,"#e0e0da");text(String(r.value),x+w-30,yy,px,a,700,"right");rr(x+30,barY,w-60,barH,barH/2,"#303030");const bar=(w-60)*r.value/max*ease((local-.25-i*.12)/.75);if(bar>0)rr(x+30,barY,bar,barH,Math.min(barH/2,bar/2),a);});return;
- }
- if(!assets.length)return;
- const count=assets.length,span=duration/count,pos=Math.min(count-1,Math.floor(local/span)),asset=assets[pos],fade=pos>0?ease((local-pos*span)/.35):1;
- const description=asset.description||(count>1?(pos+1)+" / "+count:""),mediaH=description?h-54:h;
- if(fade<1)drawAsset(assets[pos-1],n,x,y,w,mediaH,span);
- ctx.save();ctx.globalAlpha*=fade;drawAsset(asset,n,x,y,w,mediaH,local-pos*span);ctx.restore();
- if(description)block(description,x+8,y+h-38,w-16,23,17,1,1.2,"#a8a8a0");
+  q.rows.forEach((r,i)=>{const yy=rowsY+i*step,px=step<55?21:25,barY=yy+px+5,barH=Math.min(16,Math.max(8,step-px-11));block(r.label,x+30,yy,w-155,px,17,1,1.1,"#e0e0da");text(String(r.value),x+w-30,yy,px,a,700,"right");rr(x+30,barY,w-60,barH,barH/2,"#303030");const bar=(w-60)*r.value/max*ease((local-.25-i*.12)/.75);if(bar>0)rr(x+30,barY,bar,barH,Math.min(barH/2,bar/2),a);});
 }
+
 // Text-only stories use the actual observation as a second reading level.
 // Keep attribution with the facts, never inside the editorial panel.
 function briefLayout(n,base){
@@ -368,7 +359,10 @@ function newsLayout(n=project.news[0]||{}){
  const base={format:p?"portrait":"landscape",margin:m,headerLineY,categoryY,categoryGap:categoryY-headerLineY,titleY,footerLineY,captionTop:z.top,captionBottom:z.bottom,contentBottom:z.contentBottom};
  const mode=sceneMode(n);
  if(mode==="brief")return briefLayout(n,base);
- if(mode==="media"&&p)return {...briefLayout(n,base),mode:"media"};
+ if(mode==="media"){
+  const side=p?24:28,top=headerLineY+(p?20:13),bottom=z.contentBottom-(p?44:34);
+  return {...base,mode,mediaX:side,mediaY:top,mediaWidth:w-2*side,mediaHeight:bottom-top,mediaBottom:bottom};
+ }
  const cardWidth=p?w-2*m:680,cardX=p?m:w-m-cardWidth,cw=p?w-2*m:cardX-m-50;
  const title=readingBlock(n.headline,cw,p?64:62,p?42:36,3,1.10,800,p?205:136);
  const cardY=p?titleY+title.height+26:titleY+10,cardHeight=p?490:370,cardBottom=cardY+cardHeight,sourceY=cardBottom+28;
@@ -381,51 +375,32 @@ function newsLayout(n=project.news[0]||{}){
  return {...base,mode,title,titleBottom:titleY+title.height,contentWidth:cw,cardX,cardY,cardWidth,cardHeight,cardBottom,sourceY,source,sourceBottom:sourceY+source.height,sourceGap:sourceY-cardBottom,rightMargin:w-cardX-cardWidth,summaryY,summaryTextY,summary,summaryBottom,dividerY,impactY,impactTextY,impact,impactBottom:impactTextY+impact.height};
 }
 const TRANSITION_SECONDS=.82;
-const PORTRAIT_OUT=.36,PORTRAIT_IN=.40,PORTRAIT_SHOT_FADE=.38;
-// These are visual cuts within a story, not new timeline scenes. Audio and cues stay in sync.
-function portraitMediaCut(n,duration){
- if(sceneMode(n)!=="media")return null;
- const assets=newsAssets(n),start=clamp(duration*.27,2.9,5.6);
- const maxMedia=clamp(assets.length*(assets.some(x=>x.video)?10:6.5),6.5,17);
- const end=duration>=13?Math.min(duration-3,duration*.78,start+maxMedia):duration;
- return {start,end,tail:end<duration};
-}
-function inPortraitMedia(cut,local){return local>=cut.start&&(cut.tail?local<cut.end:local<=cut.end);}
-function portraitMedia(n,cut,local){
- const {assets,pos,offset,span}=mediaAt(n,local-cut.start,cut.end-cut.start),asset=assets[pos];
- const w=canvas.width,h=canvas.height,z=captionZone(),accent=colors[project.accent],side=50,top=216;
- const bottom=z.contentBottom-170,boxW=w-2*side,boxH=bottom-top;
- const fade=Math.min(PORTRAIT_SHOT_FADE,span*.24),alphaIn=ease(offset/fade);
- const alphaOut=pos<assets.length-1||cut.tail?ease((span-offset)/fade):1;
- ctx.globalAlpha*=Math.min(alphaIn,alphaOut);
- const ratio=Math.max(0,Math.min(1,offset/span));
- const v=asset.video?videoFor(asset.video):null,img=v||imageFor(asset.image);
+const PORTRAIT_OUT=.36,PORTRAIT_IN=.40;
+// Media uses the full content stage, not a card beside the text. Keep the
+// original aspect ratio for slides, screenshots and videos; captions remain
+// on their independent narration timeline below the stage.
+function paintMedia(n,layout,local,duration){
+ const {asset,count,pos,offset}=mediaAt(n,local,duration);
+ const {mediaX:x,mediaY:y,mediaWidth:w,mediaHeight:h,mediaBottom:bottom}=layout;
+ const p=layout.format==="portrait",v=asset.video?videoFor(asset.video):null,img=v||imageFor(asset.image);
  if(v&&!offlineFrame&&v.readyState>=2&&!v.seeking){
   const at=targetVideoTime(asset,v,offset);
   if(Math.abs(v.currentTime-at)>.10)v.currentTime=at;
  }
  const iw=v?.videoWidth||img?.naturalWidth||0,ih=v?.videoHeight||img?.naturalHeight||0;
+ ctx.save();ctx.beginPath();ctx.rect(x,y,w,h);ctx.clip();
+ ctx.fillStyle="#101111";ctx.fillRect(x,y,w,h);
  if(iw&&ih&&(!v||v.readyState>=2)){
-  // Fit the entire original (especially wide screen captures), with a subtle image-only push.
-  const scale=Math.min(boxW/iw,boxH/ih)*(v?1:.965+.035*ease(ratio));
-  const dw=iw*scale,dh=ih*scale,x=(w-dw)/2,y=top+(boxH-dh)/2;
-  ctx.save();ctx.shadowColor="rgba(0,0,0,.40)";ctx.shadowBlur=30;
-  ctx.drawImage(img,x,y,dw,dh);ctx.restore();
+  const scale=Math.min(w/iw,h/ih),dw=iw*scale,dh=ih*scale;
+  ctx.drawImage(img,x+(w-dw)/2,y+(h-dh)/2,dw,dh);
  }else{
-  text(v?"视频载入中":"图像载入中",w/2,top+boxH/2-18,30,"#b8b8ae",600,"center");
+  text(v?"视频载入中":"图像载入中",x+w/2,y+h/2-18,p?30:26,"#b8b8ae",600,"center");
  }
- const desc=asset.description||(assets.length>1?(pos+1)+" / "+assets.length:"");
- if(desc){
-  line(side,bottom+32,side+54,bottom+32,accent,4);
-  const label=measureBlock(desc,boxW,31,22,2,1.19,600,70);
-  paintBlock(label,side,bottom+48,"#e0e0da");
- }
- let attribution=asset.source||n.source;
- if(/^https?:\/\//i.test(attribution)){
-  // Keep the full URL in the project, but use a readable credit on a phone.
-  try{attribution=n.source&&!/^https?:\/\//i.test(n.source)?n.source:new URL(attribution).hostname;}catch{}
- }
- if(attribution)block("来源："+attribution,side,z.contentBottom-33,boxW,24,18,1,1.16,"#adafa6",500);
+ ctx.restore();
+ let credit=asset.source||n.source;
+ if(/^https?:\/\//i.test(credit)){try{credit=new URL(credit).hostname;}catch{}}
+ const label=[count>1?(pos+1)+" / "+count:"",asset.description,credit?"来源："+credit:""].filter(Boolean).join("  ·  ");
+ if(label)block(label,layout.margin,bottom+(p?9:7),canvas.width-2*layout.margin,p?24:21,17,1,1.12,"#b8b8ae",500);
 }
 function portraitTitleCard(kind,local){
  const intro=kind==="intro",w=canvas.width,h=canvas.height,a=colors[project.accent],cx=w/2;
@@ -490,18 +465,17 @@ function scene(s,now,alpha,shiftX=0){if(alpha<=0)return;const w=canvas.width,h=c
  const badgeProgress=intro?reveal(2.08,.38):reveal(1.02,.42),bw=p?600:540,badgeY=yy+(p?216:258);
  if(badgeProgress>0){ctx.save();ctx.globalAlpha*=badgeProgress;ctx.translate(0,(1-badgeProgress)*12);rr(w/2-bw/2,badgeY,bw,p?72:68,p?36:34,"#222318",a);centerText(intro?project.news.length+" 条新闻  /  "+project.date:"THANKS FOR WATCHING",w/2,badgeY+(p?36:34),p?25:27,a,700);ctx.restore();}
  }else{const n=visualNews(s),num=String(s.index+1).padStart(2,"0"),count=String(project.news.length).padStart(2,"0"),layout=newsLayout(n),x=layout.margin,y=layout.categoryY,cw=layout.contentWidth;
- const cut=p?portraitMediaCut(n,s.duration):null;
- if(cut&&inPortraitMedia(cut,local)){portraitMedia(n,cut,local);ctx.restore();return;}
- if(cut){
-  const textAlpha=local<cut.start?ease((cut.start-local)/PORTRAIT_SHOT_FADE):ease((local-cut.end)/PORTRAIT_SHOT_FADE);
-  ctx.globalAlpha*=textAlpha;
+ if(layout.mode==="media"){
+  ctx.setTransform(1,0,0,1,0,0);
+  paintMedia(n,layout,local,s.duration);
+  ctx.restore();return;
  }
  const tag=num+" / "+count+(n.category?"   ·   "+n.category:"")+(s.shotIndex===undefined?"":"   ·   "+(s.shotIndex+1)+"/"+project.news[s.index].shots.length);
  ctx.font="700 27px "+fontStack;
  rr(x,y,ctx.measureText(tag).width+36,54,10,"#23241b");text(tag,x+18,y+11,27,a,700);
  paintBlock(layout.title,x,layout.titleY,"#f5f5f1");
- if(layout.mode==="brief"||cut){paintBrief(layout,local);ctx.restore();return;}
- visualPanel(n,layout.cardX,layout.cardY,layout.cardWidth,layout.cardHeight,local,s.duration);
+ if(layout.mode==="brief"){paintBrief(layout,local);ctx.restore();return;}
+ comparisonPanel(n,layout.cardX,layout.cardY,layout.cardWidth,layout.cardHeight,local);
  if(n.source)paintBlock(layout.source,layout.cardX,layout.sourceY,"#a8a8a0");
  if(n.summary){
   text("新闻要点",x,layout.summaryY,p?29:27,a,700);

@@ -11,7 +11,7 @@ test('text, media and comparison scenes render impact only when supplied',async 
   const image=document.createElement('canvas').toDataURL();
   const facts={headline:'离线会议助手开放内测',summary:'桌面端先开放。',source:'模拟来源',duration:8};
   const comparison={label:'处理时间',unit:'秒',rows:[{label:'甲',value:2},{label:'乙',value:3}]};
-  return [{},{image},{comparison},{image,comparison,layout:'brief'}]
+  return [{},{image,comparison},{image,comparison,layout:'compare'},{image,comparison,layout:'brief'}]
    .flatMap(extra=>['','移动用户暂时无法使用。'].map(impact=>({...facts,...extra,impact})));
  });
  for(const format of ['landscape','portrait']){
@@ -21,18 +21,29 @@ test('text, media and comparison scenes render impact only when supplied',async 
    const result=[];
    try{
     for(const [i,l] of info.layouts.entries()){
-     const copy=[];
+     const copy=[],images=[],drawImage=ctx.drawImage;
+     ctx.drawImage=function(_asset,...rect){images.push(rect);return drawImage.apply(this,arguments);};
      ctx.fillText=function(s,...args){copy.push(s);return draw.call(this,s,...args);};
      await studio.renderAtAsync(info.scenes[i+1].start+2.5);
-     result.push({copy,mode:l.mode,width:l.contentWidth,cardHeight:l.cardHeight});
+     ctx.drawImage=drawImage;
+     result.push({copy,images,layout:l,mode:l.mode,width:l.contentWidth,cardHeight:l.cardHeight});
     }
    }finally{ctx.fillText=draw;}
    return result;
   },{format,news});
-  for(const [i,{copy,mode,width,cardHeight}] of scenes.entries()){
+  for(const [i,{copy,images,layout,mode,width,cardHeight}] of scenes.entries()){
    const n=news[i];
    assert.equal(mode,['brief','media','compare','brief'][Math.floor(i/2)]);
-   for(const fact of [n.headline,n.summary,'来源：'+n.source])assert.ok(copy.includes(fact));
+   assert.ok(copy.includes('来源：'+n.source));
+   if(mode==='media'){
+    assert.equal(images.length,1);
+    assert.ok(layout.mediaWidth>(format==='portrait'?1000:1800));
+    assert.ok(layout.mediaBottom<layout.captionTop);
+    assert.ok(!copy.includes(n.headline)&&!copy.includes(n.summary)&&!copy.includes('处理时间')&&!copy.includes('影响'));
+    continue;
+   }
+   assert.equal(images.length,0);
+   assert.ok(copy.includes(n.headline)&&copy.includes(n.summary));
    assert.doesNotMatch(copy.join(''),/NEWS FLASH|全球人工智能动态|为什么值得关注|素材 1/);
    assert.equal(copy.filter(s=>s==='影响').length,n.impact?1:0);
    if(n.impact)assert.equal(copy.filter(s=>s===n.impact).length,1);

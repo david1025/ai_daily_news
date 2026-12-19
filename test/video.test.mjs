@@ -18,7 +18,7 @@ test('embedded official clip changes actual canvas pixels during offline render'
   browser=await launchBrowser();const page=await browser.newPage();
   await page.goto(pathToFileURL(fileURLToPath(new URL('../index.html',import.meta.url))).href);
   await page.evaluate(p=>window.newsStudio.load(p),prepared);
-  const sample=async t=>page.evaluate(async t=>{await window.newsStudio.renderAtAsync(t);return [...document.querySelector('canvas').getContext('2d').getImageData(1490,480,1,1).data];},t);
+  const sample=async t=>page.evaluate(async t=>{await window.newsStudio.renderAtAsync(t);return [...document.querySelector('canvas').getContext('2d').getImageData(960,480,1,1).data];},t);
   const red=await sample(4.2),blue=await sample(5.2);
   assert.ok(red[0]>red[2]+80,'red frame '+red);
   assert.ok(blue[2]>blue[0]+80,'blue frame '+blue);
@@ -27,9 +27,8 @@ test('embedded official clip changes actual canvas pixels during offline render'
    await window.newsStudio.renderAtAsync(t);
    return [...document.querySelector('canvas').getContext('2d').getImageData(540,900,1,1).data];
   },t);
-  const before=await portrait(5.5),portraitRed=await portrait(7.05),portraitBlue=await portrait(7.75);
-  assert.ok(before[0]<100,'clip must not appear during the headline shot');
-  assert.ok(portraitRed[0]>portraitRed[2]+80,'portrait cut starts playback from the source in point');
+  const portraitRed=await portrait(4.42),portraitBlue=await portrait(5.2);
+  assert.ok(portraitRed[0]>portraitRed[2]+80,'portrait media starts playback from the source in point');
   assert.ok(portraitBlue[2]>portraitBlue[0]+80,'portrait offline video advances using the same shot clock');
  }finally{if(browser)await browser.close();await rm(folder,{recursive:true,force:true});}
 });

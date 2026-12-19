@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {launchBrowser} from '../browser.mjs';
 
-test('portrait intro, independent image shot and clean dissolves preserve the narration timeline',async t=>{
+test('portrait intro, full-stage image and clean dissolves preserve the narration timeline',async t=>{
  const browser=await launchBrowser();
  t.after(()=>browser.close());
  const page=await browser.newPage();
@@ -39,14 +39,14 @@ test('portrait intro, independent image shot and clean dissolves preserve the na
  assert.ok(strings(out.intro).includes('12 月 13 日 · 北京时间'));
  assert.ok(!strings(out.intro).includes('DAILY INTELLIGENCE NETWORK'));
  assert.ok(strings(out.landscapeIntro).includes('DAILY INTELLIGENCE NETWORK'));
- assert.ok(strings(out.headline).includes('MODEL ONE'));assert.equal(out.headline.images.length,0);
- assert.ok(strings(out.returned).includes('The facts'));
+ assert.ok(!strings(out.headline).includes('MODEL ONE'));assert.equal(out.headline.images.length,1);
+ assert.ok(!strings(out.returned).includes('The facts'));assert.equal(out.returned.images.length,1);
  assert.ok(!strings(out.visual).includes('MODEL ONE')&&!strings(out.visual).includes('The facts'));
- assert.ok(strings(out.visual).includes('仍然播放原有字幕'));assert.ok(strings(out.visual).includes('来源：Original PDF'));
+ assert.ok(strings(out.visual).includes('仍然播放原有字幕'));assert.ok(strings(out.visual).some(s=>s.includes('来源：Original PDF')));
  const [x,y,w,h]=out.visual.images[0];
- assert.ok(x>=49&&y>200&&x+w<=1031&&y+h<out.p.layout.captionTop);
+ assert.ok(x<=25&&y>160&&x+w>=1055&&y+h<out.p.layout.captionTop);
  assert.ok(Math.abs(w/h-5)<1e-10,'an independent media shot must retain the full source aspect ratio');
- assert.ok(strings(out.fadeOut).includes('MODEL ONE')&&!strings(out.fadeOut).includes('MODEL TWO'));
+ assert.equal(out.fadeOut.images.length,1);assert.ok(!strings(out.fadeOut).includes('MODEL TWO'));
  assert.ok(strings(out.gap).every(s=>!s.startsWith('MODEL')));
  assert.ok(!strings(out.fadeIn).includes('MODEL ONE')&&strings(out.fadeIn).includes('MODEL TWO'));
  assert.ok(strings(out.outro).includes('今日新闻速览结束'));

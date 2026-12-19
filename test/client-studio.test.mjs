@@ -71,3 +71,45 @@ test('online TTS consent persists per provider, defaults to false, and can be re
  assert.equal(hasTtsConsent(prefs,'qwen-pay'),true);
  assert.equal(hasTtsConsent(prefs,'edge'),false);
 });
+
+test('history card titles stay light against a host that colors strong text black',async t=>{
+ const browser=await launchBrowser();
+ t.after(()=>browser.close());
+ const page=await browser.newPage();
+ await page.goto(indexPath.href);
+ const result=await page.evaluate(async code=>{
+  // Only the Harness registration and React mount are mocked; the shipped
+  // client is evaluated and its actual DOM and styles are measured.
+  document.head.replaceChildren();
+  document.body.replaceChildren();
+  const css=document.createElement('style');
+  css.textContent='button, strong { color: black; }';
+  document.head.append(css);
+  const history=[{key:'a'.repeat(64),title:'Gemini Helium',date:'2026-12-19',hasVideo:true},
+    {key:'b'.repeat(64),title:'等待 Agent 采集',date:'2026-12-18'}];
+  const run=new Function('window','localStorage',code);
+  const react={
+   createElement(tag,props,...children){
+    const el=document.createElement(tag);
+    for(const [key,value] of Object.entries(props||{})){
+     if(key==='style')Object.assign(el.style,value);
+     else if(key==='className')el.className=value;
+     else if(key==='disabled')el.disabled=!!value;
+     else if(key==='type'||key==='role')el.setAttribute(key,value);
+    }
+    for(const child of children.flat(Infinity))if(child!=null&&child!==false)el.append(child);
+    return el;
+   },
+   useState:init=>[typeof init==='function'?init():init,()=>{}],
+   useRef:value=>({current:value}),useEffect:()=>{}
+  };
+  run({__ModuleLoader__:{load({factory}){
+   factory(()=>react).apply({slots:{
+    inject:(name,register)=>{if(name==='main')register();},
+    register:(_params,Workbench)=>document.body.append(Workbench({}))
+   },effect:()=>{}});
+  }}},{getItem:key=>key==='0xai-studio-history-v1'?JSON.stringify(history):null});
+  return [...document.querySelectorAll('.news-home-title')].map(el=>[el.textContent,getComputedStyle(el).color]);
+ },await readFile(clientPath,'utf8'));
+ assert.deepEqual(result,[['Gemini Helium','rgb(245, 245, 241)'],['等待 Agent 采集','rgb(245, 245, 241)']]);
+});
