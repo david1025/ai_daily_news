@@ -32,3 +32,29 @@ test('embedded official clip changes actual canvas pixels during offline render'
   assert.ok(portraitBlue[2]>portraitBlue[0]+80,'portrait offline video advances using the same shot clock');
  }finally{if(browser)await browser.close();await rm(folder,{recursive:true,force:true});}
 });
+
+test('offline export encodes just the selected range, preserves saved trims, and distinguishes reused source clips',async()=>{
+ const folder=await mkdtemp(join(tmpdir(),'daily-news-trim-'));let browser;
+ try{
+  const clip=join(folder,'clip.mp4');
+  execFileSync('ffmpeg',['-hide_banner','-loglevel','error','-y','-f','lavfi','-i','color=c=red:s=160x90:r=25:d=30','-f','lavfi','-i','color=c=blue:s=160x90:r=25:d=31','-filter_complex','[0:v][1:v]concat=n=2:v=1:a=0[v]','-map','[v]','-c:v','libx264','-pix_fmt','yuv420p',clip]);
+  const video='data:video/mp4;base64,'+(await readFile(clip)).toString('base64');
+  const asset=(start,end)=>({video,start,end,description:'demo'});
+  const project={date:'2026-12-19',news:[{headline:'选中区间',duration:6,narration:'测试新闻字幕。',assets:[asset(30,55)]},{headline:'另一段',duration:6,assets:[asset(0,1),asset(30,55)]}]};
+  const prepared=await normalizeVideoAssets(project,{folder});
+  const first=prepared.news[0].assets[0], [red,blueCopy]=prepared.news[1].assets;
+  assert.equal(project.news[0].assets[0].start,30);
+  assert.equal(project.news[0].assets[0].end,55);
+  assert.equal(first.start,0);assert.equal(first.end,25);
+  assert.equal(first.video,blueCopy.video);
+  assert.notEqual(first.video,red.video);
+  const duration=Number(execFileSync('ffprobe',['-v','error','-show_entries','format=duration','-of','csv=p=0',join(folder,'clip-0.webm')],{encoding:'utf8'}));
+  assert.ok(duration>=25&&duration<25.3,'converted duration '+duration);
+  browser=await launchBrowser();const page=await browser.newPage();
+  await page.goto(pathToFileURL(fileURLToPath(new URL('../index.html',import.meta.url))).href);
+  await page.evaluate(p=>window.newsStudio.load(p),prepared);
+  const pixel=await page.evaluate(async()=>{await window.newsStudio.renderAtAsync(4.42);return Array.from(document.querySelector('canvas').getContext('2d').getImageData(960,480,1,1).data);});
+  assert.ok(pixel[2]>pixel[0]+80,'first rendered frame comes from the selected blue range: '+pixel);
+  await assert.rejects(normalizeVideoAssets({news:[{assets:[asset(90,100)]}]},{folder}),/第 1 条新闻，第 1 个素材视频转换失败.*所选区间内没有可用画面/);
+ }finally{if(browser)await browser.close();await rm(folder,{recursive:true,force:true});}
+});
