@@ -18,16 +18,17 @@ test('embedded official clip changes actual canvas pixels during offline render'
   browser=await launchBrowser();const page=await browser.newPage();
   await page.goto(pathToFileURL(fileURLToPath(new URL('../index.html',import.meta.url))).href);
   await page.evaluate(p=>window.newsStudio.load(p),prepared);
-  const sample=async t=>page.evaluate(async t=>{await window.newsStudio.renderAtAsync(t);return [...document.querySelector('canvas').getContext('2d').getImageData(960,480,1,1).data];},t);
-  const red=await sample(4.2),blue=await sample(5.2);
+  const sample=async t=>page.evaluate(async t=>{await window.newsStudio.renderAtAsync(t);return [...document.querySelector('canvas').getContext('2d').getImageData(960,250,1,1).data];},t);
+  const held=await sample(4.66),red=await sample(5.05),blue=await sample(6.2);
+  assert.ok(held[0]>held[2]+50,"the in point remains visible under the title "+held);
   assert.ok(red[0]>red[2]+80,'red frame '+red);
   assert.ok(blue[2]>blue[0]+80,'blue frame '+blue);
   await page.evaluate(p=>window.newsStudio.load({...p,format:'portrait'}),prepared);
   const portrait=async t=>page.evaluate(async t=>{
    await window.newsStudio.renderAtAsync(t);
-   return [...document.querySelector('canvas').getContext('2d').getImageData(540,900,1,1).data];
+   return [...document.querySelector('canvas').getContext('2d').getImageData(540,660,1,1).data];
   },t);
-  const portraitRed=await portrait(4.42),portraitBlue=await portrait(5.2);
+  const portraitRed=await portrait(5.05),portraitBlue=await portrait(6.2);
   assert.ok(portraitRed[0]>portraitRed[2]+80,'portrait media starts playback from the source in point');
   assert.ok(portraitBlue[2]>portraitBlue[0]+80,'portrait offline video advances using the same shot clock');
  }finally{if(browser)await browser.close();await rm(folder,{recursive:true,force:true});}
@@ -53,7 +54,7 @@ test('offline export encodes just the selected range, preserves saved trims, and
   browser=await launchBrowser();const page=await browser.newPage();
   await page.goto(pathToFileURL(fileURLToPath(new URL('../index.html',import.meta.url))).href);
   await page.evaluate(p=>window.newsStudio.load(p),prepared);
-  const pixel=await page.evaluate(async()=>{await window.newsStudio.renderAtAsync(4.42);return Array.from(document.querySelector('canvas').getContext('2d').getImageData(960,480,1,1).data);});
+  const pixel=await page.evaluate(async()=>{await window.newsStudio.renderAtAsync(5.05);return Array.from(document.querySelector('canvas').getContext('2d').getImageData(960,480,1,1).data);});
   assert.ok(pixel[2]>pixel[0]+80,'first rendered frame comes from the selected blue range: '+pixel);
   await assert.rejects(normalizeVideoAssets({news:[{assets:[asset(90,100)]}]},{folder}),/第 1 条新闻，第 1 个素材视频转换失败.*所选区间内没有可用画面/);
  }finally{if(browser)await browser.close();await rm(folder,{recursive:true,force:true});}

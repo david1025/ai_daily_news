@@ -96,3 +96,46 @@ test('topic switches shot visuals after 60 seconds in both formats without dupli
   assert.ok(result.copy.includes('第二分镜'));assert.ok(!result.copy.includes('第一分镜'));assert.ok(result.copy.includes('第二段。'));assert.equal(result.project.news[0].duration,120);
  }
 });
+
+test('each media story opens with its own title in both formats without repeating on asset or shot changes',async t=>{
+ const browser=await launchBrowser();t.after(()=>browser.close());const page=await browser.newPage();
+ await page.goto(new URL('../index.html',import.meta.url).href);
+ for(const format of ['landscape','portrait']){
+  const result=await page.evaluate(async format=>{
+   const studio=window.newsStudio;
+   const pic=color=>{const c=document.createElement('canvas');c.width=800;c.height=600;const g=c.getContext('2d');g.fillStyle=color;g.fillRect(0,0,800,600);return {image:c.toDataURL(),description:color};};
+   const news=[
+    {headline:'第一条标题',duration:8,assets:[pic('red'),pic('green')]},
+    {headline:'第二条标题',duration:10,assets:[pic('blue'),pic('orange')],shots:[
+     {headline:'媒体分镜一',summary:'第一段摘要',assetIndices:[0],narration:'第一分镜。'},
+     {headline:'媒体分镜二',summary:'第二段摘要',assetIndices:[1],narration:'第二分镜。'}
+    ],shotStarts:[0,5],cues:[{start:.2,end:1.2,text:'原口播字幕'}]},
+    {headline:'纯文字标题',duration:6}
+   ];
+   const info=await studio.load({format,news}),ctx=document.getElementById('screen').getContext('2d'),draw=ctx.fillText;
+   const first=info.scenes[1].start,second=info.scenes[2].start,third=info.scenes[3].start;
+   const frames=[];
+   for(const [i,t] of [first+.65,first+1.8,first+4,second+.05,second+.65,second+1.8,second+5.9,third+.9].entries()){
+    const labels=[];
+    ctx.fillText=function(s,x,y){labels.push({s,x,y,alpha:this.globalAlpha});return draw.apply(this,arguments);};
+    try{if(i%2)await studio.renderAtAsync(t);else studio.renderAt(t);}finally{ctx.fillText=draw;}
+    frames.push(labels);
+   }
+   return {frames,info};
+  },format);
+  const {frames,info}=result;
+  const labels=i=>frames[i].map(x=>x.s);
+  assert.ok(labels(0).includes('01  /  新闻速览')&&labels(0).includes('第一条标题'));
+  assert.ok(!labels(1).includes('第一条标题')&&labels(2).some(s=>s.includes('green')));
+  assert.ok(!labels(3).includes('第二条标题'), 'old media fades before the new title');
+  assert.ok(labels(4).includes('02  /  新闻速览')&&labels(4).includes('第二条标题'));
+  assert.ok(!labels(4).includes('媒体分镜一')&&labels(4).includes('原口播字幕'));
+  assert.ok(frames[4].find(x=>x.s==='第二条标题').y<info.layouts[1].captionTop);
+  assert.ok(!labels(5).includes('第二条标题')&&!labels(6).includes('第二条标题'));
+  assert.ok(labels(6).some(s=>s.includes('orange')));
+  assert.equal(labels(7).filter(s=>s==='纯文字标题').length,1);
+  assert.ok(!labels(7).some(s=>s.includes('新闻速览')));
+  assert.equal(info.duration,31);
+  assert.deepEqual(info.captions,[{start:11.7,end:12.7,text:'原口播字幕'}]);
+ }
+});

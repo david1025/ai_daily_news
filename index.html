@@ -222,18 +222,30 @@ function videoReady(v){if(v.readyState>=2)return Promise.resolve();return new Pr
 function targetVideoTime(a,v,local){const max=Math.max(0,(Number.isFinite(v.duration)?v.duration:0)-.04),start=Math.min(max,Math.max(0,Number(a.start)||0)),end=a.end&&a.end>start?Math.min(max,a.end):max;return Math.min(end,start+Math.max(0,local));}
 async function seekVideo(a,local){const v=videoFor(a.video);await videoReady(v);const at=targetVideoTime(a,v,local);if(Math.abs(v.currentTime-at)<.001&&!v.seeking)return;await new Promise((resolve,reject)=>{const timer=setTimeout(()=>finish(Error("视频定位超时")),15000);const done=()=>finish(),failed=()=>finish(Error("视频定位失败"));function finish(e){clearTimeout(timer);v.removeEventListener("seeked",done);v.removeEventListener("error",failed);e?reject(e):resolve();}v.addEventListener("seeked",done,{once:true});v.addEventListener("error",failed,{once:true});v.currentTime=at;});}
 function clearVideos(){for(const v of videoCache.values()){v.pause();v.removeAttribute("src");v.load();}videoCache.clear();}
-function mediaAt(n,local,duration){const assets=newsAssets(n),span=duration/Math.max(1,assets.length),pos=Math.min(assets.length-1,Math.floor(local/span));return {asset:assets[pos],count:assets.length,pos,offset:local-pos*span};}
+const STORY_HEADLINE_SECONDS=1.5;
+const STORY_OUT=.20,STORY_IN=.20,STORY_CUT=.42;
+function mediaOpening(s,n){
+ if(s.kind!=="news"||(s.shotIndex!==undefined&&s.shotIndex!==0)||sceneMode(n)!=="media")return 0;
+ // Borrow time only from the first asset. Keep every subsequent cut and all audio cues at their existing times.
+ const span=s.duration/newsAssets(n).length,duration=Math.min(STORY_HEADLINE_SECONDS,span*.60);
+ return duration>=.65?duration:0;
+}
+function mediaAt(n,local,duration,opening){
+ const assets=newsAssets(n),span=duration/assets.length,pos=Math.min(assets.length-1,Math.floor(local/span));
+ return {asset:assets[pos],count:assets.length,pos,offset:Math.max(0,local-pos*span-(pos===0?opening:0))};
+}
 function prepareVideoShot(s,now,work){
  if(s.kind!=="news")return;
  const n=visualNews(s);
  if(sceneMode(n)!=="media")return;
- const {asset,offset}=mediaAt(n,clamp(now-s.start,0,s.duration),s.duration);
+ const {asset,offset}=mediaAt(n,clamp(now-s.start,0,s.duration),s.duration,mediaOpening(s,n));
  if(asset?.video&&!work.has(asset.video))work.set(asset.video,[asset,offset]);
 }
 async function prepareVideoFrame(now){
  const {scene:s,previous,local}=sceneAt(now),work=new Map();
- prepareVideoShot(s,now,work);
- if(previous&&local<(project.format==="portrait"?PORTRAIT_OUT:TRANSITION_SECONDS))prepareVideoShot(previous,now,work);
+ const opening=sceneOpening(s);
+ if(!previous||!opening||local>=STORY_IN)prepareVideoShot(s,now,work);
+ if(previous&&local<(opening?STORY_OUT:project.format==="portrait"?PORTRAIT_OUT:TRANSITION_SECONDS))prepareVideoShot(previous,now,work);
  await Promise.all([...work.values()].map(([a,t])=>seekVideo(a,t)));
 }
 async function prepareImages(){await Promise.all(project.news.flatMap(n=>newsAssets(n).map(async a=>{try{if(a.video){try{await videoReady(videoFor(a.video));}catch(e){if(window.parent===window&&location.protocol==="file:")throw e;status("当前浏览器无法预览某个视频；MP4 导出会进行转码。");}}else await imageFor(a.image).decode();}catch{throw Error("素材无法解码："+n.headline);}})));}
@@ -379,8 +391,8 @@ const PORTRAIT_OUT=.36,PORTRAIT_IN=.40;
 // Media uses the full content stage, not a card beside the text. Keep the
 // original aspect ratio for slides, screenshots and videos; captions remain
 // on their independent narration timeline below the stage.
-function paintMedia(n,layout,local,duration){
- const {asset,count,pos,offset}=mediaAt(n,local,duration);
+function paintMedia(n,layout,local,duration,opening){
+ const {asset,count,pos,offset}=mediaAt(n,local,duration,opening);
  const {mediaX:x,mediaY:y,mediaWidth:w,mediaHeight:h,mediaBottom:bottom}=layout;
  const p=layout.format==="portrait",v=asset.video?videoFor(asset.video):null,img=v||imageFor(asset.image);
  if(v&&!offlineFrame&&v.readyState>=2&&!v.seeking){
@@ -401,6 +413,21 @@ function paintMedia(n,layout,local,duration){
  if(/^https?:\/\//i.test(credit)){try{credit=new URL(credit).hostname;}catch{}}
  const label=[count>1?(pos+1)+" / "+count:"",asset.description,credit?"来源："+credit:""].filter(Boolean).join("  ·  ");
  if(label)block(label,layout.margin,bottom+(p?9:7),canvas.width-2*layout.margin,p?24:21,17,1,1.12,"#b8b8ae",500);
+}
+function paintMediaHeadline(s,layout,local,duration){
+ if(local>=duration||duration<=0)return;
+ const {mediaX:x,mediaY:y,mediaWidth:w,mediaHeight:h,format}=layout,p=format==="portrait",a=colors[project.accent];
+ const fade=1-ease((local-(duration-.25))/.25);
+ const pad=p?44:52,cardW=p?w-112:Math.min(1260,w-190);
+ const title=readingBlock(project.news[s.index].headline,cardW-pad*2,p?68:70,p?34:32,p?4:3,1.12,800);
+ const cardH=title.height+pad*2+60,cardX=x+(w-cardW)/2,cardY=y+(h-cardH)/2;
+ ctx.save();ctx.globalAlpha*=fade;
+ ctx.fillStyle="rgba(6,9,8,.52)";ctx.fillRect(x,y,w,h);
+ rr(cardX,cardY,cardW,cardH,24,"rgba(14,17,14,.94)","#62664a");
+ const num=String(s.index+1).padStart(2,"0");
+ text(num+"  /  新闻速览",cardX+pad,cardY+pad,p?30:27,a,750);
+ paintBlock(title,cardX+pad,cardY+pad+60,"#f5f5f1");
+ ctx.restore();
 }
 function portraitTitleCard(kind,local){
  const intro=kind==="intro",w=canvas.width,h=canvas.height,a=colors[project.accent],cx=w/2;
@@ -467,7 +494,9 @@ function scene(s,now,alpha,shiftX=0){if(alpha<=0)return;const w=canvas.width,h=c
  }else{const n=visualNews(s),num=String(s.index+1).padStart(2,"0"),count=String(project.news.length).padStart(2,"0"),layout=newsLayout(n),x=layout.margin,y=layout.categoryY,cw=layout.contentWidth;
  if(layout.mode==="media"){
   ctx.setTransform(1,0,0,1,0,0);
-  paintMedia(n,layout,local,s.duration);
+  const opening=mediaOpening(s,n);
+  paintMedia(n,layout,local,s.duration,opening);
+  paintMediaHeadline(s,layout,local,opening);
   ctx.restore();return;
  }
  const tag=num+" / "+count+(n.category?"   ·   "+n.category:"")+(s.shotIndex===undefined?"":"   ·   "+(s.shotIndex+1)+"/"+project.news[s.index].shots.length);
@@ -487,6 +516,7 @@ function scene(s,now,alpha,shiftX=0){if(alpha<=0)return;const w=canvas.width,h=c
   paintBlock(layout.impact,x,layout.impactTextY,"#e0e0da");
  }
  }ctx.restore();}
+function sceneOpening(s){return s.kind==="news"?mediaOpening(s,visualNews(s)):0;}
 function sceneAt(now){
  const list=visualSchedule();let i=list.findIndex(s=>now<s.end);if(i<0)i=list.length-1;
  const s=list[i];return {scene:s,previous:list[i-1],local:now-s.start};
@@ -516,17 +546,25 @@ function portraitChrome(now,alpha){
 }
 function render(now){
  size();now=clamp(Number(now)||0,0,total());const {scene:s,previous,local}=sceneAt(now);
- if(project.format==="portrait"){
+ const portrait=project.format==="portrait",opening=sceneOpening(s);
+ if(previous&&local<STORY_CUT&&opening){
+  // At a story boundary, fade out the old scene before introducing the new headline.
+  // Reuse the normal shot transitions everywhere else.
+  const out=1-ease(local/STORY_OUT),into=ease((local-STORY_IN)/(STORY_CUT-STORY_IN));
+  if(portrait)portraitBackdrop(now);else backdrop(now);
+  scene(previous,now,out);scene(s,now,into);
+  if(portrait)portraitChrome(now,previous.kind==="news"?1:into);else chrome(now);
+ }else if(portrait){
   portraitBackdrop(now);
   // Fade through the shared background so two different headlines never overlap.
-  if(previous&&local<TRANSITION_SECONDS){
+  if(previous&&!opening&&local<TRANSITION_SECONDS){
    const out=1-ease(local/PORTRAIT_OUT),into=ease((local-PORTRAIT_IN)/(TRANSITION_SECONDS-PORTRAIT_IN));
    scene(previous,now,out);scene(s,now,into);
    portraitChrome(now,previous.kind==="news"&&s.kind==="news"?1:previous.kind==="news"?out:s.kind==="news"?into:0);
   }else{scene(s,now,1);if(s.kind==="news")portraitChrome(now,1);}
  }else{
   backdrop(now);
-  if(previous&&local<TRANSITION_SECONDS){const q=ease(local/TRANSITION_SECONDS);scene(previous,now,1-q,-18*q);scene(s,now,q,18*(1-q));transitionSweep(local/TRANSITION_SECONDS);}else scene(s,now,1);
+  if(previous&&!opening&&local<TRANSITION_SECONDS){const q=ease(local/TRANSITION_SECONDS);scene(previous,now,1-q,-18*q);scene(s,now,q,18*(1-q));transitionSweep(local/TRANSITION_SECONDS);}else scene(s,now,1);
   chrome(now);
  }
  drawCaption(now);
