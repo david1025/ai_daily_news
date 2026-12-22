@@ -59,3 +59,22 @@ test('offline export encodes just the selected range, preserves saved trims, and
   await assert.rejects(normalizeVideoAssets({news:[{assets:[asset(90,100)]}]},{folder}),/第 1 条新闻，第 1 个素材视频转换失败.*所选区间内没有可用画面/);
  }finally{if(browser)await browser.close();await rm(folder,{recursive:true,force:true});}
 });
+
+test('native portrait footage fills the background; landscape and screenshot media remain contained',async()=>{
+ const folder=await mkdtemp(join(tmpdir(),'daily-news-portrait-video-'));let browser;
+ try{
+  const clip=join(folder,'portrait.webm');
+  execFileSync('ffmpeg',['-hide_banner','-loglevel','error','-y','-f','lavfi','-i','color=c=red:s=360x640:r=30:d=2','-c:v','libvpx','-pix_fmt','yuv420p',clip]);
+  const video='data:video/webm;base64,'+(await readFile(clip)).toString('base64');
+  browser=await launchBrowser();const page=await browser.newPage();
+  await page.goto(pathToFileURL(fileURLToPath(new URL('../index.html',import.meta.url))).href);
+  const result=await page.evaluate(async video=>{
+    await newsStudio.load({format:'portrait',news:[{headline:'竖屏演示',duration:6,source:'官方',assets:[{video}]}]});
+    const ctx=document.querySelector('#screen').getContext('2d'),orig=ctx.drawImage,rects=[];
+    ctx.drawImage=function(_img,...coords){rects.push(coords);return orig.apply(this,arguments);};
+    try{await newsStudio.renderAtAsync(5.4);}finally{ctx.drawImage=orig;}
+    return rects;
+  },video);
+  assert.equal(result.length,1);assert.deepEqual(result[0],[0,0,1080,1920]);
+ }finally{if(browser)await browser.close();await rm(folder,{recursive:true,force:true});}
+});

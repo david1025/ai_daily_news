@@ -37,9 +37,10 @@ test('text, media and comparison scenes render impact only when supplied',async 
    assert.ok(copy.includes('来源：'+n.source));
    if(mode==='media'){
     assert.equal(images.length,1);
-    assert.ok(layout.mediaWidth>(format==='portrait'?1000:1800));
+    assert.ok(layout.mediaWidth>=(format==='portrait'?760:1800));
     assert.ok(layout.mediaBottom<layout.captionTop);
-    assert.ok(!copy.includes(n.headline)&&!copy.includes(n.summary)&&!copy.includes('处理时间')&&!copy.includes('影响'));
+    assert.equal(copy.includes(n.headline),format==='portrait');
+    assert.ok(!copy.includes('处理时间')&&!copy.includes('影响'));
     continue;
    }
    assert.equal(images.length,0);
@@ -49,7 +50,7 @@ test('text, media and comparison scenes render impact only when supplied',async 
    if(n.impact)assert.equal(copy.filter(s=>s===n.impact).length,1);
    if(mode==='brief'&&!n.impact){
     assert.equal(cardHeight,0);
-    assert.equal(width,format==='portrait'?948:1740);
+    assert.equal(width,format==='portrait'?690:1740);
    }
    if(mode==='compare')assert.ok(copy.includes('处理时间'));
   }
@@ -126,12 +127,13 @@ test('each media story opens with its own title in both formats without repeatin
   const {frames,info}=result;
   const labels=i=>frames[i].map(x=>x.s);
   assert.ok(labels(0).includes('01  /  新闻速览')&&labels(0).includes('第一条标题'));
-  assert.ok(!labels(1).includes('第一条标题')&&labels(2).some(s=>s.includes('green')));
+  assert.equal(labels(1).includes('第一条标题'),format==='portrait');assert.ok(labels(2).some(s=>s.includes('green')));
   assert.ok(!labels(3).includes('第二条标题'), 'old media fades before the new title');
   assert.ok(labels(4).includes('02  /  新闻速览')&&labels(4).includes('第二条标题'));
   assert.ok(!labels(4).includes('媒体分镜一')&&labels(4).includes('原口播字幕'));
   assert.ok(frames[4].find(x=>x.s==='第二条标题').y<info.layouts[1].captionTop);
   assert.ok(!labels(5).includes('第二条标题')&&!labels(6).includes('第二条标题'));
+  if(format==='portrait'){assert.ok(labels(5).includes('媒体分镜一'));assert.ok(labels(6).includes('媒体分镜二'));}
   assert.ok(labels(6).some(s=>s.includes('orange')));
   assert.equal(labels(7).filter(s=>s==='纯文字标题').length,1);
   assert.ok(!labels(7).some(s=>s.includes('新闻速览')));

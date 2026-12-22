@@ -56,7 +56,7 @@ test('news scene uses consistent safe margins and a calmer cross-dissolve',async
   for(const time of [3.5,3.7,3.91,4.1,11.5,11.8])await page.evaluate(t=>window.newsStudio.renderAt(t),time);
   const portrait=await page.evaluate(p=>window.newsStudio.load({...p,format:'portrait'}),base);
   assert.equal(portrait.layout.categoryGap,44,'portrait label should keep its existing generous header gap');
-  assert.equal(portrait.layout.rightMargin,66,'portrait layout should keep equal side safe margins');
+  assert.equal(portrait.layout.rightMargin,180,'portrait card stays within the experimentally validated margins');
   assert.ok(portrait.layout.sourceY<portrait.layout.footerLineY-100,'portrait source should stay clear of the footer');
  }finally{await browser.close();}
 });

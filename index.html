@@ -31,10 +31,10 @@ body.embedded>header{display:none}body.embedded main{height:100vh;max-width:none
 <label for="impact">影响（选填，建议 25 字以内；不重复新闻要点）</label><textarea id="impact" maxlength="65" rows="2"></textarea>
 <label for="narration">独立口播稿（完整讲述新闻，字幕只依据这份稿件）</label><textarea id="narration" maxlength="1500" rows="4"></textarea><label for="source">来源名称 / 发布日期</label><input id="source" maxlength="55">
 <div id="shotEditor"></div><label for="url">原文 URL（保留在项目文件中）</label><input id="url" type="url" maxlength="1000">
-<label for="layout">新闻场景</label><select id="layout"><option value="auto">自动</option><option value="feature">重点新闻</option><option value="gallery">产品图集</option><option value="compare">数据对比</option><option value="brief">文字快讯</option></select><label for="comparison">数据对比（同指标同单位 JSON）</label><textarea id="comparison" rows="3" placeholder='{"label":"得分","unit":"分","rows":[{"label":"A","value":80},{"label":"B","value":90}]}'></textarea><label for="asset">新闻素材（图片 / 官方视频，最多4项）</label><input id="asset" type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,.mp4,.webm"><img id="imagePreview" alt="新闻素材" hidden><div id="assetList"></div><div class="row"><button id="clearImage">移除图片</button><span class="muted">有素材时大画面播出，保留字幕安全区。视频素材默认静音，由口播讲解；支持入点和出点，片段结束停在末帧。</span></div>
+<label for="layout">新闻场景</label><select id="layout"><option value="auto">自动</option><option value="feature">重点新闻</option><option value="gallery">产品图集</option><option value="compare">数据对比</option><option value="brief">文字快讯</option></select><label for="comparison">数据对比（同指标同单位 JSON）</label><textarea id="comparison" rows="3" placeholder='{"label":"得分","unit":"分","rows":[{"label":"A","value":80},{"label":"B","value":90}]}'></textarea><label for="asset">新闻素材（图片 / 官方视频，最多4项）</label><input id="asset" type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,.mp4,.webm"><img id="imagePreview" alt="新闻素材" hidden><div id="assetList"></div><div class="row"><button id="clearImage">移除图片</button><span class="muted">竖屏素材自适应：截图保留完整，接近9:16的视频可铺满背景；关键文字避开平台按钮。视频素材默认静音，由口播讲解；支持入点和出点，片段结束停在末帧。</span></div>
 </div><hr><div class="row"><button id="reset" class="danger">重置为演示项目</button></div><p class="muted">演示内容仅用于检查动画，不是真实新闻。发布前请核实原文、时间和素材授权。浏览器 WebM 录制仍为静音；载入口播仅用于预览。原生 MP4 使用离线渲染工具，可附加口播音频。自动字幕为估算时间，精确时间需提供 cues。</p>
 </section>
-<section class="preview"><div class="row" style="justify-content:space-between"><h2>视频预览</h2><span id="resolution" class="muted"></span></div><div class="stage"><canvas id="screen" width="1920" height="1080" aria-label="新闻视频画面"></canvas></div>
+<section class="preview"><div class="row" style="justify-content:space-between"><h2>视频预览</h2><span id="resolution" class="muted"></span></div><div class="stage" id="stage" style="position:relative"><canvas id="screen" width="1920" height="1080" aria-label="新闻视频画面"></canvas><svg id="safeOverlay" viewBox="0 0 1080 1920" style="position:absolute;pointer-events:none;display:none" aria-hidden="true"><path d="M0 0H1080V1920H0Z M140 220V1560H900V220Z" fill="#ff5a5a" fill-opacity=".13" fill-rule="evenodd"/><rect x="140" y="220" width="760" height="1340" fill="none" stroke="#b5ff65" stroke-width="5" stroke-dasharray="18 12"/><path d="M830 640V1560" stroke="#ffbd70" stroke-width="5" stroke-dasharray="14 12"/></svg></div><label id="safeGuideLabel" hidden><input id="safeGuide" type="checkbox" style="width:auto"> 预览跨平台安全区（绿色：主要画面；橙线右侧：避免关键文字；不导出）</label>
 <div class="controls"><input id="seek" type="range" min="0" max="1000" value="0" step="1" aria-label="播放进度"><div class="row"><button id="play" class="primary">播放</button><button id="restart">从头开始</button><span id="time" class="muted"></span><span style="flex:1"></span><button id="record" class="standalone-only">导出 WebM · 60fps</button><button id="audioPick" class="standalone-only">载入口播</button><input id="audioFile" type="file" accept="audio/*" hidden><button id="cancel" hidden>取消导出</button></div><div id="timeline" class="timeline"></div><div id="status" role="status" class="muted"></div></div>
 <p class="muted">片头 3.5 秒 → 新闻逐条播报 → 片尾 3.5 秒。画面基于绝对时间渲染，支持精确定位；导出期间保持页面前台。</p></section>
 </main>
@@ -199,19 +199,21 @@ function captions(){
   }
  }return out;
 }
+// 9:16 canvas retained. Peripheral media may extend to platform UI, but important copy stays inset.
+const PORTRAIT_SAFE={left:140,right:180,criticalRight:250,top:220,bottom:360};
 function captionZone(){
- const p=project.format==="portrait",h=canvas.height,footerY=h-(p?66:90)-42,bottom=footerY-18,px=p?42:38,padY=p?15:12,lineHeight=px+8,maxHeight=2*lineHeight+padY*2;
+ const p=project.format==="portrait",h=canvas.height,footerY=p?h-PORTRAIT_SAFE.bottom-42:h-90-42,bottom=footerY-18,px=p?40:38,padY=p?15:12,lineHeight=px+8,maxHeight=2*lineHeight+padY*2;
  return {bottom,top:bottom-maxHeight,px,padY,lineHeight,contentBottom:bottom-maxHeight-26};
 }
 function drawCaption(now){
  const q=captions().find(q=>now>=q.start&&now<q.end);if(!q)return;
  const p=project.format==="portrait",w=canvas.width,z=captionZone(),padX=p?36:42;
- const limit=p?w-150:w*.76,fit=readingBlock(q.text,limit-padX*2,z.px,p?30:28,2,1.20,650,z.lineHeight*2);
+ const limit=p?w-PORTRAIT_SAFE.left-PORTRAIT_SAFE.criticalRight:w*.76,cx=p?PORTRAIT_SAFE.left+limit/2:w/2,fit=readingBlock(q.text,limit-padX*2,z.px,p?30:28,2,1.20,650,z.lineHeight*2);
  if(!fit.lines.length)return;
  ctx.font=fit.weight+" "+fit.px+"px "+fontStack;
  const bw=Math.min(limit,Math.max(...fit.lines.map(l=>ctx.measureText(l).width))+padX*2),bh=fit.height+z.padY*2,y=z.bottom-bh;
- ctx.save();rr((w-bw)/2,y,bw,bh,p?14:12,"rgba(12,12,12,.90)","#454545");
- fit.lines.forEach((l,i)=>text(l,w/2,y+z.padY+i*fit.px*fit.lineHeight,fit.px,"#ffffff",fit.weight,"center"));ctx.restore();
+ ctx.save();rr(cx-bw/2,y,bw,bh,p?14:12,"rgba(12,12,12,.90)","#454545");
+ fit.lines.forEach((l,i)=>text(l,cx,y+z.padY+i*fit.px*fit.lineHeight,fit.px,"#ffffff",fit.weight,"center"));ctx.restore();
 }
 function total(){return schedule().at(-1).end;}
 function imageFor(src){if(!src)return null;if(!imageCache.has(src)){const img=new Image();imageCache.set(src,img);img.onload=()=>{if(!exporting)render(t);};img.onerror=()=>{if(!exporting)status("有素材无法读取，将显示备用图形。");};img.src=src;}return imageCache.get(src);}
@@ -317,7 +319,7 @@ function sceneMode(n){
 }
 function comparisonPanel(n,x,y,w,h,local){
  const a=colors[project.accent],q=n.comparison;
-  rr(x,y,w,h,24,"#151515","#383838");const title=measureBlock(q.label,w-60,34,23,2,1.12,800,76);paintBlock(title,x+30,y+24,"#f5f5f1");const unitY=y+24+title.height+12;text("单位："+q.unit,x+30,unitY,22,"#a8a8a0");
+  rr(x,y,w,h,24,"#151515","#383838");if(project.format==="portrait")w=Math.min(w,canvas.width-PORTRAIT_SAFE.criticalRight-x);const title=measureBlock(q.label,w-60,34,23,2,1.12,800,76);paintBlock(title,x+30,y+24,"#f5f5f1");const unitY=y+24+title.height+12;text("单位："+q.unit,x+30,unitY,22,"#a8a8a0");
   const rowsY=unitY+34,max=Math.max(1,...q.rows.map(r=>r.value)),step=(y+h-18-rowsY)/q.rows.length;
   q.rows.forEach((r,i)=>{const yy=rowsY+i*step,px=step<55?21:25,barY=yy+px+5,barH=Math.min(16,Math.max(8,step-px-11));block(r.label,x+30,yy,w-155,px,17,1,1.1,"#e0e0da");text(String(r.value),x+w-30,yy,px,a,700,"right");rr(x+30,barY,w-60,barH,barH/2,"#303030");const bar=(w-60)*r.value/max*ease((local-.25-i*.12)/.75);if(bar>0)rr(x+30,barY,bar,barH,Math.min(barH/2,bar/2),a);});
 }
@@ -326,19 +328,19 @@ function comparisonPanel(n,x,y,w,h,local){
 // Keep attribution with the facts, never inside the editorial panel.
 function briefLayout(n,base){
  const {margin:m,titleY,contentBottom}=base,p=base.format==="portrait",w=canvas.width;
- const cardWidth=p?w-2*m:680,cardX=p?m:w-m-cardWidth,inset=p?48:40;
- const cw=p||!n.impact?w-2*m:cardX-m-62;
- const title=readingBlock(n.headline,cw,p?92:80,p?40:38,3,1.13,800,p?260:196);
+ const cardWidth=p?base.safeWidth:680,cardX=p?m:w-m-cardWidth,inset=p?28:40;
+ const cw=p?base.criticalWidth:!n.impact?w-2*m:cardX-m-62;
+ const title=readingBlock(n.headline,cw,p?66:80,p?34:38,3,1.13,800,p?200:196);
  const titleBottom=titleY+title.height,sourceY=titleBottom+28;
  const source=n.source?readingBlock("来源："+n.source,cw,p?30:26,20,2,1.2,500,p?72:63):null;
  const sourceBottom=source?sourceY+source.height:titleBottom;
- const summaryY=sourceBottom+(p?58:36);
- const summary=n.summary?readingBlock(n.summary,cw,p?54:44,28,p?7:5,1.32,500,contentBottom-summaryY-(p&&n.impact?480:0)):null;
+ const summaryY=sourceBottom+(p?32:36);
+ const summary=n.summary?readingBlock(n.summary,cw,p?44:44,28,p?7:5,1.32,500,contentBottom-summaryY-(p&&n.impact?340:0)):null;
  const summaryBottom=summary?summaryY+summary.height:sourceBottom;
- const cardY=p?summaryBottom+76:titleY,impactY=cardY+inset,impactTextY=impactY+(p?76:62);
- const impact=n.impact?readingBlock(n.impact,cardWidth-2*inset,p?54:46,30,5,1.3,650,contentBottom-impactTextY-inset):null;
+ const cardY=p?summaryBottom+36:titleY,impactY=cardY+inset,impactTextY=impactY+(p?50:62);
+ const impact=n.impact?readingBlock(n.impact,p?base.criticalWidth-2*inset:cardWidth-2*inset,p?42:46,30,5,1.3,650,contentBottom-impactTextY-inset):null;
  const impactBottom=impact?impactTextY+impact.height:0;
- const cardHeight=impact?Math.max(p?310:328,impactBottom+inset-cardY):0;
+ const cardHeight=impact?Math.max(p?124:328,impactBottom+inset-cardY):0;
  const l={...base,mode:"brief",title,titleBottom,contentWidth:cw,source,sourceY,sourceBottom,sourceGap:sourceY-titleBottom,
   summary,summaryY,summaryTextY:summaryY,summaryBottom,cardX,cardY,cardWidth,cardHeight,cardBottom:cardY+cardHeight,
   rightMargin:w-cardX-cardWidth,inset,impact,impactY,impactTextY,impactBottom};
@@ -367,19 +369,24 @@ function paintBrief(l,local){
  ctx.restore();
 }
 function newsLayout(n=project.news[0]||{}){
- const w=canvas.width,h=canvas.height,p=project.format==="portrait",m=p?66:90,z=captionZone(),headerLineY=m+94,categoryY=p?204:220,titleY=categoryY+82,footerLineY=h-m-42;
- const base={format:p?"portrait":"landscape",margin:m,headerLineY,categoryY,categoryGap:categoryY-headerLineY,titleY,footerLineY,captionTop:z.top,captionBottom:z.bottom,contentBottom:z.contentBottom};
+ const w=canvas.width,h=canvas.height,p=project.format==="portrait",m=p?PORTRAIT_SAFE.left:90,z=captionZone(),headerLineY=p?322:m+94,categoryY=p?366:220,titleY=categoryY+(p?62:82),footerLineY=p?h-PORTRAIT_SAFE.bottom-42:h-m-42;
+ const base={format:p?"portrait":"landscape",margin:m,headerLineY,categoryY,categoryGap:categoryY-headerLineY,titleY,footerLineY,captionTop:z.top,captionBottom:z.bottom,contentBottom:z.contentBottom,safeWidth:p?w-m-PORTRAIT_SAFE.right:w-2*m,criticalWidth:p?w-m-PORTRAIT_SAFE.criticalRight:w-2*m};
  const mode=sceneMode(n);
  if(mode==="brief")return briefLayout(n,base);
  if(mode==="media"){
-  const side=p?24:28,top=headerLineY+(p?20:13),bottom=z.contentBottom-(p?44:34);
+  if(p){
+   const title=readingBlock(n.headline,base.criticalWidth,66,34,3,1.12,800,202);
+   const top=titleY+title.height+26,bottom=z.contentBottom-62;
+   return {...base,mode,title,titleBottom:titleY+title.height,mediaX:m,mediaY:top,mediaWidth:base.safeWidth,mediaHeight:Math.max(180,bottom-top),mediaBottom:bottom};
+  }
+  const side=28,top=headerLineY+13,bottom=z.contentBottom-34;
   return {...base,mode,mediaX:side,mediaY:top,mediaWidth:w-2*side,mediaHeight:bottom-top,mediaBottom:bottom};
  }
- const cardWidth=p?w-2*m:680,cardX=p?m:w-m-cardWidth,cw=p?w-2*m:cardX-m-50;
- const title=readingBlock(n.headline,cw,p?64:62,p?42:36,3,1.10,800,p?205:136);
- const cardY=p?titleY+title.height+26:titleY+10,cardHeight=p?490:370,cardBottom=cardY+cardHeight,sourceY=cardBottom+28;
- const source=measureBlock("来源："+(n.source||""),cardWidth,p?24:23,18,2,1.2,500,Math.min(58,z.contentBottom-sourceY));
- const summaryY=p?sourceY+source.height+34:titleY+title.height+32,summaryTextY=summaryY+(p?43:38);
+ const cardWidth=p?base.safeWidth:680,cardX=p?m:w-m-cardWidth,cw=p?base.criticalWidth:cardX-m-50;
+ const title=readingBlock(n.headline,cw,p?60:62,p?34:36,3,1.10,800,p?180:136);
+ const cardY=p?titleY+title.height+18:titleY+10,cardHeight=p?Math.max(250,Math.min(370,z.contentBottom-cardY-240)):370,cardBottom=cardY+cardHeight,sourceY=cardBottom+28;
+ const source=measureBlock("来源："+(n.source||""),p?base.criticalWidth:cardWidth,p?24:23,18,2,1.2,500,Math.min(58,z.contentBottom-sourceY));
+ const summaryY=p?sourceY+source.height+16:titleY+title.height+32,summaryTextY=summaryY+(p?43:38);
  // Keep enough height for the observation even for a long headline or summary.
  const impactReserve=n.impact?(p?134:114):0,summary=measureBlock(n.summary,cw,p?38:36,p?28:27,n.impact?(p?4:3):5,1.25,500,Math.max(0,z.contentBottom-summaryTextY-impactReserve));
  const summaryBottom=summaryTextY+summary.height,dividerY=summaryBottom+18,impactY=dividerY+18,impactTextY=impactY+(p?42:37);
@@ -391,7 +398,43 @@ const PORTRAIT_OUT=.36,PORTRAIT_IN=.40;
 // Media uses the full content stage, not a card beside the text. Keep the
 // original aspect ratio for slides, screenshots and videos; captions remain
 // on their independent narration timeline below the stage.
-function paintMedia(n,layout,local,duration,opening){
+function paintPortraitMedia(n,layout,asset,count,pos,img,v,iw,ih,s){
+ const {mediaX:x,mediaY:y,mediaWidth:w,mediaHeight:h,criticalWidth:cw}=layout,a=colors[project.accent];
+ const valid=iw>0&&ih>0&&(!v||v.readyState>=2);
+ // Only near-native portrait motion uses the full canvas. All source pixels are kept; no arbitrary cropping.
+ const full=valid&&v&&Math.abs((iw/ih)/(canvas.width/canvas.height)-1)<=.09;
+ let creditY=y+Math.min(h,280)+10;
+ if(full){
+  const k=Math.min(canvas.width/iw,canvas.height/ih),dw=iw*k,dh=ih*k;
+  ctx.drawImage(img,(canvas.width-dw)/2,(canvas.height-dh)/2,dw,dh);
+  const g=ctx.createLinearGradient(0,0,0,canvas.height);
+  g.addColorStop(0,"rgba(5,9,7,.92)");g.addColorStop(.31,"rgba(5,9,7,.80)");g.addColorStop(.48,"rgba(5,9,7,.06)");g.addColorStop(.61,"rgba(5,9,7,.05)");g.addColorStop(.74,"rgba(5,9,7,.86)");g.addColorStop(1,"rgba(5,9,7,.98)");
+  ctx.fillStyle=g;ctx.fillRect(0,0,canvas.width,canvas.height);creditY=layout.mediaBottom+7;
+ }else if(valid){
+  const k=Math.min(w/iw,h/ih),dw=iw*k,dh=ih*k;
+  ctx.drawImage(img,x+(w-dw)/2,y,dw,dh);
+  creditY=y+dh+10;
+ }else{
+  rr(x,y,w,Math.min(h,280),18,"#141c16","#394339");
+  text(v?"视频载入中":"图像载入中",x+w/2,y+100,29,"#b8b8ae",600,"center");
+ }
+ const num=String(s.index+1).padStart(2,"0");
+ text(num+"  /  新闻速览",x,layout.categoryY,29,a,750);
+ paintBlock(layout.title,x,layout.titleY,"#f5f5f1");
+ let source=asset.source||n.source;
+ if(/^https?:\/\//i.test(source)){try{source=new URL(source).hostname;}catch{}}
+ const label=[count>1?(pos+1)+" / "+count:"",source?"来源："+source:"",asset.description].filter(Boolean).join("  ·  ");
+ const credits=label?measureBlock(label,cw,24,18,2,1.15,500,Math.max(0,layout.contentBottom-creditY)):null;
+ if(credits)paintBlock(credits,x,creditY,"#c4c9bd");
+ // Place useful context directly under the real image rather than inside a giant black stage.
+ const cardY=creditY+(credits?.height||0)+24;
+ const available=layout.contentBottom-cardY;
+ if(n.summary&&available>=104){
+  const facts=readingBlock(n.summary,cw-40,34,24,3,1.20,650,available-68);
+  if(facts.lines.length){const cardH=58+facts.height+14;rr(x,cardY,w,cardH,18,"rgba(18,27,20,.92)","#435442");text("新闻要点",x+20,cardY+12,25,a,700);paintBlock(facts,x+20,cardY+48,"#f5f5f1");}
+ }
+}
+function paintMedia(n,layout,local,duration,opening,s){
  const {asset,count,pos,offset}=mediaAt(n,local,duration,opening);
  const {mediaX:x,mediaY:y,mediaWidth:w,mediaHeight:h,mediaBottom:bottom}=layout;
  const p=layout.format==="portrait",v=asset.video?videoFor(asset.video):null,img=v||imageFor(asset.image);
@@ -400,6 +443,7 @@ function paintMedia(n,layout,local,duration,opening){
   if(Math.abs(v.currentTime-at)>.10)v.currentTime=at;
  }
  const iw=v?.videoWidth||img?.naturalWidth||0,ih=v?.videoHeight||img?.naturalHeight||0;
+ if(p){paintPortraitMedia(n,layout,asset,count,pos,img,v,iw,ih,s);return;}
  ctx.save();ctx.beginPath();ctx.rect(x,y,w,h);ctx.clip();
  ctx.fillStyle="#101111";ctx.fillRect(x,y,w,h);
  if(iw&&ih&&(!v||v.readyState>=2)){
@@ -491,17 +535,17 @@ function scene(s,now,alpha,shiftX=0){if(alpha<=0)return;const w=canvas.width,h=c
  if(subProgress>0){ctx.save();ctx.globalAlpha*=subProgress;ctx.translate(0,(1-subProgress)*15);text(sub,w/2,yy+(p?122:160),px,"#c7c7c0",500,"center");ctx.restore();}
  const badgeProgress=intro?reveal(2.08,.38):reveal(1.02,.42),bw=p?600:540,badgeY=yy+(p?216:258);
  if(badgeProgress>0){ctx.save();ctx.globalAlpha*=badgeProgress;ctx.translate(0,(1-badgeProgress)*12);rr(w/2-bw/2,badgeY,bw,p?72:68,p?36:34,"#222318",a);centerText(intro?project.news.length+" 条新闻  /  "+project.date:"THANKS FOR WATCHING",w/2,badgeY+(p?36:34),p?25:27,a,700);ctx.restore();}
- }else{const n=visualNews(s),num=String(s.index+1).padStart(2,"0"),count=String(project.news.length).padStart(2,"0"),layout=newsLayout(n),x=layout.margin,y=layout.categoryY,cw=layout.contentWidth;
+ }else{const n=visualNews(s),num=String(s.index+1).padStart(2,"0"),count=String(project.news.length).padStart(2,"0"),layout=newsLayout(p&&sceneMode(n)==="media"&&local<mediaOpening(s,n)?{...n,headline:project.news[s.index].headline}:n),x=layout.margin,y=layout.categoryY,cw=layout.contentWidth;
  if(layout.mode==="media"){
   ctx.setTransform(1,0,0,1,0,0);
   const opening=mediaOpening(s,n);
-  paintMedia(n,layout,local,s.duration,opening);
-  paintMediaHeadline(s,layout,local,opening);
+  paintMedia(n,layout,local,s.duration,opening,s);
+  if(!p)paintMediaHeadline(s,layout,local,opening);
   ctx.restore();return;
  }
  const tag=num+" / "+count+(n.category?"   ·   "+n.category:"")+(s.shotIndex===undefined?"":"   ·   "+(s.shotIndex+1)+"/"+project.news[s.index].shots.length);
  ctx.font="700 27px "+fontStack;
- rr(x,y,ctx.measureText(tag).width+36,54,10,"#23241b");text(tag,x+18,y+11,27,a,700);
+ if(p){const b=measureBlock(tag,layout.criticalWidth-36,27,20,1,1.1,700);rr(x,y,Math.min(layout.safeWidth,ctx.measureText(b.lines[0]||"").width+36),48,10,"#23241b");paintBlock(b,x+18,y+9,a);}else{rr(x,y,ctx.measureText(tag).width+36,54,10,"#23241b");text(tag,x+18,y+11,27,a,700);}
  paintBlock(layout.title,x,layout.titleY,"#f5f5f1");
  if(layout.mode==="brief"){paintBrief(layout,local);ctx.restore();return;}
  comparisonPanel(n,layout.cardX,layout.cardY,layout.cardWidth,layout.cardHeight,local);
@@ -533,15 +577,14 @@ function portraitBackdrop(now){
 }
 function portraitChrome(now,alpha){
  if(alpha<=0)return;
- const w=canvas.width,h=canvas.height,m=66,a=colors[project.accent];ctx.save();ctx.globalAlpha=alpha;
- if(project.brand.trim().toLowerCase()==="0xai")brandLogo(m-20,m-22,144);
- else block(project.brand,m,m,w*.5,40,24,1,1.1,a,800);
- text(project.date+" / 日报",w-m,m+8,29,"#d0d0c9",600,"right");
- line(m,m+94,w-m,m+94,"#44493e",2);
- line(m,h-m-42,w-m,h-m-42,"#3c4236",2);
- line(m,h-m-42,m+(w-2*m)*clamp(now/total(),0,1),h-m-42,a,3);
- text("人工智能 · 每日资讯",m,h-m-18,23,"#b4b7ab",500);
- text("0xAI / DAILY",w-m,h-m-18,23,"#b4b7ab",600,"right");
+ const w=canvas.width,h=canvas.height,m=PORTRAIT_SAFE.left,right=w-PORTRAIT_SAFE.right,a=colors[project.accent];ctx.save();ctx.globalAlpha=alpha;
+ if(project.brand.trim().toLowerCase()==="0xai")brandLogo(m,245,132);
+ else block(project.brand,m,245,330,40,24,1,1.1,a,800);
+ text(project.date+" / 日报",right,267,29,"#d0d0c9",600,"right");
+ line(m,322,right,322,"#44493e",2);
+ const y=h-PORTRAIT_SAFE.bottom-42;
+ line(m,y,right,y,"#3c4236",2);
+ line(m,y,m+(right-m)*clamp(now/total(),0,1),y,a,3);
  ctx.restore();
 }
 function render(now){
@@ -570,7 +613,16 @@ function render(now){
  drawCaption(now);
 }
 function showTime(){const d=total();$("seek").value=Math.round(t/d*1000);const fmt=n=>Math.floor(n/60)+":"+String(Math.floor(n%60)).padStart(2,"0");$("time").textContent=fmt(t)+" / "+fmt(d);}
-function draw(){render(t);showTime();}
+function updateSafeOverlay(){
+ const overlay=$("safeOverlay"),p=project.format==="portrait";
+ $("safeGuideLabel").style.display=p?"block":"none";
+ if(!p||!$("safeGuide").checked){overlay.style.display="none";return;}
+ const r=canvas.getBoundingClientRect(),stage=$("stage").getBoundingClientRect(),k=Math.min(r.width/1080,r.height/1920);
+ Object.assign(overlay.style,{display:"block",width:1080*k+"px",height:1920*k+"px",left:r.left-stage.left-$("stage").clientLeft+(r.width-1080*k)/2+"px",top:r.top-stage.top-$("stage").clientTop+(r.height-1920*k)/2+"px"});
+}
+$("safeGuide").onchange=updateSafeOverlay;
+if(window.ResizeObserver)new ResizeObserver(updateSafeOverlay).observe($("stage"));
+function draw(){render(t);showTime();updateSafeOverlay();}
 function stop(){if(audio)audio.pause();playing=false;cancelAnimationFrame(raf);$("play").textContent="播放";}
 function tick(now){if(!playing)return;t=clamp(audio&&!exporting&&!audio.paused&&!audio.ended?audio.currentTime:t+(now-last)/1000,0,total());last=now;draw();if(t>=total()){stop();if(exporting&&recorder&&recorder.state==="recording"){exportEnd=performance.now();recorder.stop();}return;}raf=requestAnimationFrame(tick);}
 function play(){if(t>=total())t=0;stop();if(audio&&!exporting){audio.currentTime=t;audio.play().catch(()=>status("口播无法播放，请重新载入音频"));}playing=true;last=performance.now();$("play").textContent="暂停";raf=requestAnimationFrame(tick);}
