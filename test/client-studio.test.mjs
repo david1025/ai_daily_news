@@ -60,6 +60,10 @@ test('online TTS consent persists per provider, defaults to false, and can be re
  prefs=readTtsPrefs();
  assert.equal(hasTtsConsent(prefs,'qwen'),true);
  assert.equal(hasTtsConsent(prefs,'qwen-pay'),false);
+ assert.equal(hasTtsConsent(prefs,'ant-ling'),false);
+ prefs=withTtsConsent(prefs,'ant-ling',true);
+ assert.equal(hasTtsConsent(prefs,'ant-ling'),true);
+ assert.equal(hasTtsConsent(prefs,'qwen-pay'),false);
  assert.equal(hasTtsConsent(prefs,'edge'),false);
  assert.equal(hasTtsConsent(prefs,'macos'),false);
  assert.equal(prefs.voices.qwen,'test');
@@ -69,6 +73,7 @@ test('online TTS consent persists per provider, defaults to false, and can be re
  prefs=readTtsPrefs();
  assert.equal(hasTtsConsent(prefs,'qwen'),false);
  assert.equal(hasTtsConsent(prefs,'qwen-pay'),true);
+ assert.equal(hasTtsConsent(prefs,'ant-ling'),true);
  assert.equal(hasTtsConsent(prefs,'edge'),false);
 });
 
@@ -112,4 +117,33 @@ test('history card titles stay light against a host that colors strong text blac
   return [...document.querySelectorAll('.news-home-title')].map(el=>[el.textContent,getComputedStyle(el).color]);
  },await readFile(clientPath,'utf8'));
  assert.deepEqual(result,[['Gemini Helium','rgb(245, 245, 241)'],['等待 Agent 采集','rgb(245, 245, 241)']]);
+});
+
+test('Harness settings render Ant Ling selection, independent key and preview authorization',async t=>{
+ const browser=await launchBrowser();t.after(()=>browser.close());
+ const page=await browser.newPage();await page.goto(indexPath.href);
+ const result=await page.evaluate(code=>{
+  document.head.replaceChildren();document.body.replaceChildren();
+  const react={
+   createElement(tag,props,...children){
+    const el=document.createElement(tag);
+    for(const [key,value] of Object.entries(props||{})){
+     if(key==='style')Object.assign(el.style,value);
+     else if(key==='className')el.className=value;
+     else if(['disabled','checked'].includes(key))el[key]=!!value;
+     else if(['type','placeholder','value','role'].includes(key)&&value!=null)el.setAttribute(key,value);
+    }
+    for(const child of children.flat(Infinity))if(child!=null&&child!==false)el.append(child);
+    if(tag==='select')el.value=props.value;
+    return el;
+   },
+   useState:init=>[init==='home'?'settings':typeof init==='function'?init():init,()=>{}],useRef:value=>({current:value}),useEffect:()=>{}
+  };
+  new Function('window','localStorage',code)({__ModuleLoader__:{load({factory}){
+   factory(()=>react).apply({slots:{inject:(name,register)=>{if(name==='main')register();},register:(_params,Workbench)=>document.body.append(Workbench({}))},effect:()=>{}});
+  }}},{getItem:key=>key==='0xai-daily-news-tts-v1'?JSON.stringify({provider:'ant-ling',voices:{'ant-ling':'灵小锋'},consents:{qwen:true}}):null});
+  const card=document.querySelector('.settings-tts-card');
+  return {provider:card.querySelector('select').value,options:[...card.querySelectorAll('option')].map(o=>o.value),key:card.querySelector('input[type=password]').placeholder,voice:card.querySelector('input[placeholder*="灵小雅"]').value,consent:card.querySelector('input[type=checkbox]').checked,preview:[...card.querySelectorAll('button')].find(b=>b.textContent==='试听一句').disabled};
+ },await readFile(clientPath,'utf8'));
+ assert.equal(result.provider,'ant-ling');assert.ok(result.options.includes('qwen'));assert.ok(result.options.includes('ant-ling'));assert.match(result.key,/百灵/);assert.equal(result.voice,'灵小锋');assert.equal(result.consent,false);assert.equal(result.preview,true);
 });

@@ -1,6 +1,6 @@
 {
   "name": "dsh-ai-daily-news",
-  "version": "0.8.18",
+  "version": "0.8.19",
   "description": "0xAI daily AI news video studio with original music bed and 1080P 60fps MP4 export",
   "type": "module",
   "exports": {
@@ -22,7 +22,8 @@
     "environment.mjs",
     "qwen-tts.mjs",
     "browser.mjs",
-    "video.mjs"
+    "video.mjs",
+    "ant-ling-tts.mjs"
   ],
   "engines": {
     "node": ">=20",

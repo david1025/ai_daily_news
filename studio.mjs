@@ -117,23 +117,24 @@ export function createStudio({root=join(homedir(),'.0xai-daily-news','projects')
   }
   function safeState(state){return state&&{revision:state.revision,project:state.project,hasAudio:!!state.voice,hasVideo:!!state.video,updated:state.updated};}
   const publicJob=j=>j&&{id:j.id,status:j.status,phase:j.phase,completed:j.completed,total:j.total,error:j.error};
-  const credentialRefs={qwen:'QWEN_TTS_API_KEY','qwen-pay':'QWEN_PAY_API_KEY'};
+  const credentialRefs={qwen:'QWEN_TTS_API_KEY','qwen-pay':'QWEN_PAY_API_KEY','ant-ling':'ANT_LING_API_KEY'};
   async function ttsCredentialStatus(){
     const describe=async ref=>{
       if(typeof credentials?.describe!=='function')return {configured:false,source:'',masked:'',writable:false};
       const info=await credentials.describe(ref);
       return {configured:info?.configured===true,source:typeof info?.source==='string'?info.source:'',masked:typeof info?.masked==='string'?info.masked:'',writable:info?.writable===true};
     };
-    const [plan,pay]=await Promise.all([describe(credentialRefs.qwen),describe(credentialRefs['qwen-pay'])]);
-    return {plan,pay};
+    const [plan,pay,antLing]=await Promise.all([describe(credentialRefs.qwen),describe(credentialRefs['qwen-pay']),describe(credentialRefs['ant-ling'])]);
+    return {plan,pay,antLing};
   }
-  async function resolveQwenToken(provider,supplied){
+  async function resolveTtsToken(provider,supplied){
     const mode=provider==='qwen-pay'?'pay':'plan',ref=credentialRefs[provider];
     let value=typeof supplied==='string'&&supplied.trim()?supplied:undefined;
     if(!value&&typeof credentials?.resolve==='function'){
       const stored=await credentials.resolve(ref);
       value=stored?.value;
     }
+    if(provider==='ant-ling'){const {validateAntLingToken}=await import('./ant-ling-tts.mjs');return validateAntLingToken(value);}
     const {validateQwenToken}=await import('./qwen-tts.mjs');
     return validateQwenToken(value,mode);
   }
@@ -144,9 +145,9 @@ export function createStudio({root=join(homedir(),'.0xai-daily-news','projects')
       const state=await read(key);if(!state||body.revision!==state.revision)throw Error('先保存或刷新项目');
       normalizeProject(state.project,{publish:true});
       if(!['voice','render','full'].includes(body.kind))throw Error('未知任务');
-      if(body.kind!=='render'&&!['macos','edge','qwen','qwen-pay'].includes(body.provider))throw Error('请选择语音服务');
+      if(body.kind!=='render'&&!['macos','edge','qwen','qwen-pay','ant-ling'].includes(body.provider))throw Error('请选择语音服务');
       if(body.kind!=='render'&&body.provider!=='macos'&&body.allowNetwork!==true)throw Error('请明确授权在线语音服务');
-      let ttsToken;if(body.kind!=='render'&&['qwen','qwen-pay'].includes(body.provider))ttsToken=await resolveQwenToken(body.provider,body.token);
+      let ttsToken;if(body.kind!=='render'&&['qwen','qwen-pay','ant-ling'].includes(body.provider))ttsToken=await resolveTtsToken(body.provider,body.token);
       if(body.kind==='render'&&!state.voice&&body.silent!==true)throw Error('未生成口播，请先生成或明确选择静音');
       if([...jobs.values()].some(j=>j.status==='running'))throw Error('已有任务运行，请稍后');
       const job={id:randomUUID(),status:'running',phase:'prepare',completed:0,total:1,controller:new AbortController()};
@@ -199,27 +200,33 @@ export function createStudio({root=join(homedir(),'.0xai-daily-news','projects')
       if(b.action==='list')return json({projects:await listProjects()});
       if(b.action==='ttsSettingsRead')return json({credentials:await ttsCredentialStatus()});
       if(b.action==='ttsSettingsSave'){
-        if(!['qwen','qwen-pay','macos','edge'].includes(b.provider))throw Error('未知语音服务');
+        if(!['qwen','qwen-pay','ant-ling','macos','edge'].includes(b.provider))throw Error('未知语音服务');
         const raw=typeof b.token==='string'?b.token:'';
         if(raw.trim()){
-          if(!['qwen','qwen-pay'].includes(b.provider))throw Error('当前语音服务不需要千问 API Key');
+          if(!['qwen','qwen-pay','ant-ling'].includes(b.provider))throw Error('当前语音服务不需要 API Key');
           if(typeof credentials?.set!=='function')throw Error('当前 DSH Host 未提供凭据存储服务');
-          const token=await resolveQwenToken(b.provider,raw);
+          const token=await resolveTtsToken(b.provider,raw);
           await credentials.set(credentialRefs[b.provider],token);
         }
         return json({credentials:await ttsCredentialStatus()});
       }
       if(b.action==='ttsSettingsDelete'){
-        if(!['qwen','qwen-pay'].includes(b.provider))throw Error('请选择千问语音服务后再删除密钥');
+        if(!['qwen','qwen-pay','ant-ling'].includes(b.provider))throw Error('请选择对应在线语音服务后再删除密钥');
         if(typeof credentials?.unset!=='function')throw Error('当前 DSH Host 未提供凭据存储服务');
         await credentials.unset(credentialRefs[b.provider]);
         return json({credentials:await ttsCredentialStatus()});
       }
-      if(b.action==='qwenPreview'){
-        if(b.allowNetwork!==true||!['qwen','qwen-pay'].includes(b.provider))throw Error('请明确同意所选千问模式的在线语音合成');
+      if(b.action==='qwenPreview'||b.action==='ttsPreview'){
+        if(b.allowNetwork!==true||!['qwen','qwen-pay','ant-ling'].includes(b.provider))throw Error('请明确同意所选服务的在线语音合成');
+        if(b.provider==='ant-ling'){
+          const {antLingSpeech}=await import('./ant-ling-tts.mjs');
+          const token=await resolveTtsToken(b.provider,b.token);
+          const bytes=await antLingSpeech('大家好，这里是零叉 AI，每日人工智能新闻。',{token,voice:b.voice,signal:request.signal});
+          return new Response(bytes,{headers:{'content-type':'audio/wav','content-length':String(bytes.length),'cache-control':'no-store'}});
+        }
         const {qwenSpeech,qwenVoice,speechMime}=await import('./qwen-tts.mjs');
         const voice=qwenVoice(b.voice);
-        const token=await resolveQwenToken(b.provider,b.token);
+        const token=await resolveTtsToken(b.provider,b.token);
         const bytes=await qwenSpeech('大家好，这里是零叉 AI，每日人工智能新闻。',{token,mode:b.provider==='qwen-pay'?'pay':'plan',voice,signal:request.signal});
         return new Response(bytes,{headers:{'content-type':speechMime(bytes),'content-length':String(bytes.length),'cache-control':'no-store'}});
       }

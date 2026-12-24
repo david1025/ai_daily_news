@@ -65,11 +65,12 @@ export function apply(ctx,config={}){
     if(args.studioKey)await studio.saveAgent(args.studioKey,p);
     return {studioFilled:Boolean(args.studioKey),project:relative(cwd,json),links:[link(cwd,html),link(cwd,json)],instructions:'在正文直接提供工作台及 JSON 链接，提醒用户审核。导出 MP4 使用 ai_daily_news_render。'};
   });
-  register('ai_daily_news_voice','为已审核项目自动合成片头、新闻、片尾口播，按完整口播句子的实际音频时长校准时间轴；超长句内部的字幕时间为估算、音频和可播放HTML。macos 使用本机 say（默认）；edge 需要安装 edge-tts 且用户明确同意在线发送口播文本。qwen 使用千问 Token Plan，读取 Host 环境变量 QWEN_TTS_API_KEY；qwen-pay 使用按量接口，读取 QWEN_PAY_API_KEY，只有用户明确选择并同意可能收费时才可调用，不自动切换。可指定音色。',{type:'object',properties:{projectPath:str,provider:{type:'string',enum:['macos','edge','qwen','qwen-pay']},voice:str,allowNetwork:{type:'boolean',description:'仅用户明确同意使用在线TTS时设置true'}},required:['projectPath','provider'],additionalProperties:false},async(args,context)=>{
+  register('ai_daily_news_voice','为已审核项目自动合成片头、新闻、片尾口播，按完整口播句子的实际音频时长校准时间轴；超长句内部的字幕时间为估算、音频和可播放HTML。macos 使用本机 say（默认）；edge 需要安装 edge-tts 且用户明确同意在线发送口播文本。qwen 使用千问 Token Plan，读取 Host 环境变量 QWEN_TTS_API_KEY；qwen-pay 使用按量接口，读取 QWEN_PAY_API_KEY，只有用户明确选择并同意可能收费时才可调用，不自动切换。ant-ling 使用蚂蚁百灵 Ming-3.0-tts-0.5B，读取 ANT_LING_API_KEY，需明确同意在线合成及可能费用。可指定音色。',{type:'object',properties:{projectPath:str,provider:{type:'string',enum:['macos','edge','qwen','qwen-pay','ant-ling']},voice:str,allowNetwork:{type:'boolean',description:'仅用户明确同意使用在线TTS时设置true'}},required:['projectPath','provider'],additionalProperties:false},async(args,context)=>{
     const cwd=await realpath(await ctx.workingDirectory.ensure(context.agent,context.signal)),path=await inputFile(cwd,args.projectPath);
     const p=validate(JSON.parse(await readFile(path,'utf8'))),folder=await mkdtemp(join(cwd,'ai-daily-news-voice-'));
     const {synthesizeProject}=await import('./voice.mjs');
-    const result=await synthesizeProject(p,{folder,provider:args.provider,voice:args.voice,allowNetwork:args.allowNetwork===true,signal:context.signal});
+    const token=args.provider==='ant-ling'&&args.allowNetwork===true&&typeof ctx.credentials?.resolve==='function'?(await ctx.credentials.resolve('ANT_LING_API_KEY'))?.value:undefined;
+    const result=await synthesizeProject(p,{folder,provider:args.provider,voice:args.voice,token,allowNetwork:args.allowNetwork===true,signal:context.signal});
     const html=await writeWorkbench(folder,result.project,result.audio);
     return {project:relative(cwd,result.json),audio:relative(cwd,result.audio),duration:result.duration,provider:result.provider,voice:result.voice,links:[link(cwd,html),link(cwd,result.json),link(cwd,result.audio)],instructions:'提供带口播预览的HTML。后续使用返回的project和audio调用 ai_daily_news_render，不要使用旧项目时间轴。'};
   });
